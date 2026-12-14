@@ -23,6 +23,42 @@ namespace IdentityServerAspNetIdentity.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Confluences.Domain.Entities.AccompagnementRaison", b =>
+                {
+                    b.Property<int>("AccompagnementRaisonId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("AccompagnementRaisonId"));
+
+                    b.Property<int>("Annee")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Raison")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("SessionNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("AccompagnementRaisonId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("AccompagnementRaisons");
+                });
+
             modelBuilder.Entity("Confluences.Domain.Entities.AccompanyingPresence", b =>
                 {
                     b.Property<int>("AccompanyingPresenceId")
@@ -257,6 +293,12 @@ namespace IdentityServerAspNetIdentity.Migrations
                     b.Property<int?>("CurrentSessionYear")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("CvMisAJourLe")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("CvRemarques")
+                        .HasColumnType("text");
+
                     b.Property<DateTime?>("DateDebutParticipation")
                         .HasColumnType("timestamp without time zone");
 
@@ -296,6 +338,13 @@ namespace IdentityServerAspNetIdentity.Migrations
                     b.Property<bool>("HasSeenHelpVideo")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTime?>("IdentiteUpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("IdentiteUpdatedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("Language")
                         .HasColumnType("text");
 
@@ -321,6 +370,10 @@ namespace IdentityServerAspNetIdentity.Migrations
 
                     b.Property<string>("NiveauFinContrat")
                         .HasColumnType("text");
+
+                    b.Property<string>("NiveauInitial")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<int?>("NombreEnfants")
                         .HasColumnType("integer");
@@ -637,6 +690,13 @@ namespace IdentityServerAspNetIdentity.Migrations
                     b.Property<int?>("AnneeVisee")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("AsInformePasDePlaceLe")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("AsInformePasDePlacePar")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<int?>("AssistantSocialId")
                         .HasColumnType("integer");
 
@@ -645,6 +705,12 @@ namespace IdentityServerAspNetIdentity.Migrations
                         .HasColumnType("character varying(20)");
 
                     b.Property<bool>("ContratMaori")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("ContratRemis")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("ContratSigne")
                         .HasColumnType("boolean");
 
                     b.Property<DateTime>("CreatedAt")
@@ -662,6 +728,10 @@ namespace IdentityServerAspNetIdentity.Migrations
                     b.Property<string>("Email")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("EquipementInformatique")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<string>("EvaluationNiveau")
                         .HasColumnType("text");
@@ -699,6 +769,9 @@ namespace IdentityServerAspNetIdentity.Migrations
                     b.Property<int?>("Priorite")
                         .HasColumnType("integer");
 
+                    b.Property<string>("RemarquesAdministratives")
+                        .HasColumnType("text");
+
                     b.Property<string>("RemarquesGenerales")
                         .HasColumnType("text");
 
@@ -726,6 +799,10 @@ namespace IdentityServerAspNetIdentity.Migrations
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.HasKey("CandidatureId");
 
@@ -933,6 +1010,13 @@ namespace IdentityServerAspNetIdentity.Migrations
 
                     b.Property<int?>("TypeMoyenId")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<string>("Ville")
                         .IsRequired()
@@ -1443,6 +1527,9 @@ namespace IdentityServerAspNetIdentity.Migrations
                     b.Property<DateTime?>("DateNaissance")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<DateTime?>("DateRelance")
+                        .HasColumnType("timestamp without time zone");
+
                     b.Property<string>("Email")
                         .HasColumnType("text");
 
@@ -1513,6 +1600,10 @@ namespace IdentityServerAspNetIdentity.Migrations
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.HasKey("MarrainageId");
 
@@ -1646,6 +1737,12 @@ namespace IdentityServerAspNetIdentity.Migrations
                     b.Property<string>("Commentaire")
                         .HasColumnType("text");
 
+                    b.Property<bool>("ConventionFilleulSignee")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("DateAnnonceAS")
+                        .HasColumnType("timestamp without time zone");
+
                     b.Property<DateTime?>("DateDebut")
                         .HasColumnType("timestamp without time zone");
 
@@ -1654,6 +1751,14 @@ namespace IdentityServerAspNetIdentity.Migrations
 
                     b.Property<string>("RaisonInactivite")
                         .HasColumnType("text");
+
+                    b.Property<string>("RuptureInitiative")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("StatutAnnonceAS")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.HasKey("MarrainageId", "ParticipantId");
 
@@ -2186,6 +2291,9 @@ namespace IdentityServerAspNetIdentity.Migrations
                     b.Property<bool?>("Attestation")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("AttestationRecue")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Bilan")
                         .HasColumnType("text");
 
@@ -2194,6 +2302,13 @@ namespace IdentityServerAspNetIdentity.Migrations
 
                     b.Property<DateTime>("Debut")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("DefraiementPrecisions")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<bool>("DefraiementRequis")
+                        .HasColumnType("boolean");
 
                     b.Property<int?>("EntrepriseId")
                         .HasColumnType("integer");
@@ -2217,11 +2332,13 @@ namespace IdentityServerAspNetIdentity.Migrations
                         .HasColumnType("character varying(30)");
 
                     b.Property<string>("Nom")
-                        .IsRequired()
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)");
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
 
                     b.Property<bool?>("Rapport")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("RapportRecu")
                         .HasColumnType("boolean");
 
                     b.Property<string>("Remarque")
@@ -2232,6 +2349,10 @@ namespace IdentityServerAspNetIdentity.Migrations
 
                     b.Property<int?>("SessionId")
                         .HasColumnType("integer");
+
+                    b.Property<List<string>>("SessionsKeys")
+                        .IsRequired()
+                        .HasColumnType("text[]");
 
                     b.Property<string>("StagiaireId")
                         .IsRequired()
@@ -2251,6 +2372,13 @@ namespace IdentityServerAspNetIdentity.Migrations
 
                     b.Property<int?>("TypeStageId")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.HasKey("StageId");
 
@@ -2280,6 +2408,10 @@ namespace IdentityServerAspNetIdentity.Migrations
                         .HasColumnType("integer");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("StageFileId"));
+
+                    b.Property<string>("Categorie")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<byte[]>("Data")
                         .IsRequired()
@@ -2631,6 +2763,17 @@ namespace IdentityServerAspNetIdentity.Migrations
                         .HasColumnType("text");
 
                     b.ToTable("ressources");
+                });
+
+            modelBuilder.Entity("Confluences.Domain.Entities.AccompagnementRaison", b =>
+                {
+                    b.HasOne("Confluences.Domain.Entities.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Confluences.Domain.Entities.AccompanyingPresence", b =>

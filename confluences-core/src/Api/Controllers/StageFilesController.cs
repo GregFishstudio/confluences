@@ -42,7 +42,7 @@ namespace Api.Controllers
         // To protect from overposting attacks, enable the specific properties you want to bind to, for
         // more details, see https://go.microsoft.com/fwlink/?linkid=2123754.
         [HttpPost]
-        public async Task<ActionResult<StageFile>> PostStageFile(IFormFile file, [FromForm]int stageId)
+        public async Task<ActionResult<StageFile>> PostStageFile(IFormFile file, [FromForm]int stageId, [FromForm] string? categorie = null)
         {
             if (!AllowedDocumentTypes.IsAllowed(file))
                 return BadRequest($"Format de fichier non accepté. Formats autorisés : {AllowedDocumentTypes.AllowedExtensionsLabel}");
@@ -51,7 +51,9 @@ namespace Api.Controllers
             {
                 FileName = file.FileName,
                 FileType = file.ContentType,
-                StageId = stageId
+                StageId = stageId,
+                // Fichiers à joindre : Contrat / Attestation / Rapport / Autre
+                Categorie = string.IsNullOrWhiteSpace(categorie) ? "Autre" : categorie.Trim(),
             };
             using (var ms = new MemoryStream())
             {
@@ -60,10 +62,12 @@ namespace Api.Controllers
             }
 
             _context.StageFiles.Add(stageFile);
+            await MarquerStage(stageId);
 
             await _context.SaveChangesAsync();
 
-            return CreatedAtAction("GetStageFile", new { id = stageFile.StageId }, stageFile);
+            return CreatedAtAction("GetStageFile", new { id = stageFile.StageFileId },
+                new { stageFile.StageFileId, stageFile.FileName, stageFile.FileType, stageFile.StageId, stageFile.Categorie });
         }
 
         // DELETE: api/StageFiles/5
@@ -77,10 +81,20 @@ namespace Api.Controllers
             }
 
             _context.StageFiles.Remove(stageFile);
+            await MarquerStage(stageFile.StageId);
             await _context.SaveChangesAsync();
 
             // Pas de renvoi du fichier supprimé (son contenu complet alourdissait la réponse).
             return NoContent();
+        }
+
+        // Ajout / retrait d'un fichier = modification de l'expérience (« Mis à jour le … par … »).
+        private async Task MarquerStage(int stageId)
+        {
+            var stage = await _context.Stages.FindAsync(stageId);
+            if (stage == null) return;
+            stage.UpdatedAt = System.DateTime.UtcNow;
+            stage.UpdatedByName = await SuiviModif.NomAsync(_context, User);
         }
     }
 }

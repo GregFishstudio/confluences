@@ -22,6 +22,18 @@
           Marrainage en cours avec {{ m.prenom }} {{ m.nom }}<span v-if="m.dateDebut">&nbsp;· depuis {{ formatMoisAnnee(m.dateDebut) }}</span>
         </v-chip>
       </div>
+      <!-- Ancien marrainage interrompu (sans marrainage en cours) : bien visible dès l'ouverture -->
+      <div v-else-if="!loading && marrainageInterrompu" class="d-flex flex-column align-end ga-1">
+        <v-chip
+          color="deep-orange" variant="flat" size="large" prepend-icon="mdi-account-cancel-outline"
+          title="Voir la fiche du parrain / de la marraine" @click="goToMarrainage(marrainageInterrompu.marrainageId)"
+        >
+          Marrainage interrompu avec {{ marrainageInterrompu.prenom }} {{ marrainageInterrompu.nom }}<span v-if="marrainageInterrompu.dateFin">&nbsp;· {{ formatMoisAnnee(marrainageInterrompu.dateFin) }}</span>
+        </v-chip>
+        <span class="text-caption text-deep-orange-darken-2">
+          {{ [marrainageInterrompu.raisonInactivite, marrainageInterrompu.ruptureInitiative ? `rupture : ${ruptureLabel(marrainageInterrompu.ruptureInitiative).toLowerCase()}` : null].filter(Boolean).join(' · ') }}
+        </span>
+      </div>
     </div>
 
     <!-- Un seul endroit pour enregistrer : état de la fiche + bouton Enregistrer -->
@@ -40,7 +52,12 @@
       <!-- ── Identité & Contact (éditable, fusion Identité + Infos générales) ── -->
       <v-col cols="12">
         <v-card class="pa-4 elevation-1 rounded-lg mb-4" variant="outlined">
-          <div class="text-subtitle-1 font-weight-bold mb-4">Identité & Contact</div>
+          <div class="d-flex align-center flex-wrap mb-4">
+            <div class="text-subtitle-1 font-weight-bold">Identité & Contact</div>
+            <span v-if="user.identiteUpdatedAt" class="text-caption text-grey ml-2">
+              — mis à jour le {{ formatDate(user.identiteUpdatedAt) }}<span v-if="user.identiteUpdatedByName"> par {{ user.identiteUpdatedByName }}</span>
+            </span>
+          </div>
           <v-row dense>
             <v-col cols="6" md="3"><v-text-field v-model="form.firstname" label="Prénom" variant="outlined" density="compact" /></v-col>
             <v-col cols="6" md="3"><v-text-field v-model="form.lastName" label="Nom" variant="outlined" density="compact" /></v-col>
@@ -95,7 +112,7 @@
             </v-col>
             <v-col cols="12" md="6">
               <div class="d-flex align-center ga-2">
-                <v-text-field v-model="form.assistantSocialEmail" label="Assistant·e social·e (email)" variant="outlined" density="compact" class="flex-grow-1" />
+                <AsEmailField v-model="form.assistantSocialEmail" class="flex-grow-1" />
                 <FieldHistoryDialog
                   v-if="user.id"
                   entity-type="ApplicationUser" :entity-id="user.id" field-name="AssistantSocialEmail"
@@ -127,6 +144,22 @@
         <v-card class="pa-4 elevation-1 rounded-lg mb-4 section-red" variant="outlined">
           <div class="text-subtitle-1 font-weight-bold mb-4 text-red-darken-2">Mesures suivies</div>
 
+          <v-row dense class="mb-2">
+            <!-- Niveau initial : celui de l'entrée chez Confluences, figé une fois enregistré (les
+                 niveaux de fin de session restent ceux des bilans, session par session). -->
+            <v-col cols="12" md="6">
+              <div class="d-flex align-center ga-2">
+                <v-select
+                  v-model="form.niveauInitial" :items="NIVEAUX_LANGUE" label="Niveau initial (à l'entrée)" variant="outlined" density="compact"
+                  :readonly="!!niveauInitialFige && !modifierNiveauInitial" :prepend-inner-icon="niveauInitialFige && !modifierNiveauInitial ? 'mdi-lock-outline' : undefined"
+                  :hint="niveauInitialFige ? 'Figé : niveau à l’entrée, conservé quelle que soit la suite du parcours.' : (niveauInitialSuggere ? `Suggestion : ${niveauInitialSuggere.niveau} (${niveauInitialSuggere.source})` : 'À renseigner lors de la première évaluation.')"
+                  persistent-hint clearable class="flex-grow-1"
+                />
+                <v-btn v-if="!niveauInitialFige && niveauInitialSuggere" size="small" variant="tonal" color="primary" @click="form.niveauInitial = niveauInitialSuggere.niveau">Figer</v-btn>
+                <v-btn v-if="niveauInitialFige && !modifierNiveauInitial" size="small" variant="text" icon="mdi-pencil-outline" title="Corriger le niveau initial" @click="modifierNiveauInitial = true" />
+              </div>
+            </v-col>
+          </v-row>
           <v-row dense class="mb-2">
             <!-- Calculés d'après Bilans & attestations (plus de saisie manuelle) -->
             <v-col cols="6" md="3">
@@ -162,16 +195,21 @@
             </div>
 
             <div class="mt-2 d-flex align-center flex-wrap ga-1">
-              <v-chip
-                v-if="getNiveauForSession(link)" size="x-small" color="green" label
-                :class="{ 'cursor-pointer': !!sessionGroupKey(link) }"
-                title="Voir sous Bilans & attestations" @click="sessionGroupKey(link) && goToSessionPage('StagiairesFollowUp', link)"
-              >Oral : {{ getNiveauForSession(link)?.oralLevel || '—' }}</v-chip>
-              <v-chip
-                v-if="getNiveauForSession(link)" size="x-small" color="blue" label
-                :class="{ 'cursor-pointer': !!sessionGroupKey(link) }"
-                title="Voir sous Bilans & attestations" @click="sessionGroupKey(link) && goToSessionPage('StagiairesFollowUp', link)"
-              >Écrit : {{ getNiveauForSession(link)?.writtenLevel || '—' }}</v-chip>
+              <!-- Niveaux de fin de session (ceux du bilan) : modifiables ici comme sous Bilans & attestations -->
+              <v-menu v-for="f in NIVEAU_CHAMPS" :key="f.field" :close-on-content-click="false">
+                <template #activator="{ props: mp }">
+                  <v-chip v-bind="mp" size="x-small" :color="f.color" label class="cursor-pointer" :title="`Niveau ${f.label.toLowerCase()} de fin de session (bilan) — cliquer pour modifier`">
+                    {{ f.label }} : {{ getNiveauForSession(link)?.[f.key] || '—' }}
+                  </v-chip>
+                </template>
+                <v-card min-width="220" class="pa-2">
+                  <v-select
+                    :model-value="getNiveauForSession(link)?.[f.key] || null" :items="NIVEAUX_LANGUE" :label="`Niveau ${f.label.toLowerCase()} — ${sessionLabel(link)}`"
+                    variant="outlined" density="compact" hide-details clearable
+                    @update:model-value="(v) => saveNiveauSession(link, f, v)"
+                  />
+                </v-card>
+              </v-menu>
               <v-chip v-if="link.tauxParticipation !== null" size="x-small" :color="tauxColor(link.tauxParticipation)" label>
                 Participation : {{ link.tauxParticipation }}%
               </v-chip>
@@ -572,6 +610,39 @@
         </v-card>
       </v-col>
 
+      <!-- ── CV ── -->
+      <v-col cols="12">
+        <v-card class="pa-4 elevation-1 rounded-lg mb-4 section-cv" variant="outlined">
+          <div class="d-flex align-center mb-3">
+            <v-icon class="mr-2" color="deep-purple">mdi-file-account-outline</v-icon>
+            <div class="text-subtitle-1 font-weight-bold text-deep-purple">CV</div>
+            <v-chip v-if="cvFichiers.length" size="x-small" color="deep-purple" variant="tonal" class="ml-2">{{ cvFichiers.length }} fichier{{ cvFichiers.length > 1 ? 's' : '' }}</v-chip>
+            <v-chip v-else size="x-small" color="orange" variant="tonal" class="ml-2">Pas de CV joint</v-chip>
+          </div>
+          <v-row dense>
+            <v-col cols="12" md="3">
+              <DateTextField v-model="form.cvMisAJourLe" label="CV mis à jour le" variant="outlined" density="compact" />
+            </v-col>
+            <v-col cols="12" md="9">
+              <v-textarea
+                v-model="form.cvRemarques" label="Contenu / suivi du CV (à compléter, points à retravailler, versions…)"
+                rows="2" auto-grow variant="outlined" density="compact"
+              />
+            </v-col>
+          </v-row>
+          <FileAttachments
+            v-if="user.id"
+            title="CV joints"
+            controller="ParticipantFiles"
+            id-key="participantFileId"
+            :extra-fields="{ studentId: user.id }"
+            :fixed-category="CV_CATEGORY"
+            :filter-category="CV_CATEGORY"
+            v-model="files"
+          />
+        </v-card>
+      </v-col>
+
       <!-- ── Documents ── -->
       <v-col cols="12">
         <FileAttachments
@@ -580,7 +651,7 @@
           id-key="participantFileId"
           :extra-fields="{ studentId: user.id }"
           fixed-category="Autre"
-          :exclude-categories="[...INSERTION_CATEGORIES, CONVENTION_CATEGORY]"
+          :exclude-categories="[...INSERTION_CATEGORIES, CONVENTION_CATEGORY, CV_CATEGORY]"
           v-model="files"
         />
 
@@ -637,6 +708,8 @@ import API_BASE, { apiFetch } from '@/services/api'
 import { findSession } from '@/utils/sessionNumber'
 import FileAttachments from '@/components/FileAttachments.vue'
 import FieldHistoryDialog from '@/components/FieldHistoryDialog.vue'
+import AsEmailField from '@/components/AsEmailField.vue'
+import { ruptureLabel } from '@/utils/marrainageStatut'
 import MoisAnneeField from '@/components/MoisAnneeField.vue'
 import { debutDuMois } from '@/utils/dates'
 import InactivityReasonManager from '@/components/InactivityReasonManager.vue'
@@ -650,6 +723,7 @@ import PageSaveBar from '@/components/PageSaveBar.vue'
 import { useRegions, regionDeCommune } from '@/utils/regions'
 import { BENEVOLAT_DOMAINES, BENEVOLAT_TYPES_ACTIVITE, AUTRE_DOMAINE } from '@/utils/benevolat'
 import { npaRule, localiteRule } from '@/utils/adresse'
+import { readApiError } from '@/utils/inscriptionOptions'
 
 moment.locale('fr')
 const route = useRoute()
@@ -663,10 +737,43 @@ const files = ref([])
 // Les fichiers du/de la participant·e sont répartis par catégorie entre les sections de la fiche :
 // CV/LM… sous "Expériences professionnelles", conventions sous "Marrainage", le reste dans
 // "Documents" en bas de page.
-const INSERTION_CATEGORIES = ['CV', 'LM', 'Certificat de travail', 'Contrat de stage', 'Attestation']
+const INSERTION_CATEGORIES = ['LM', 'Certificat de travail', 'Contrat de stage', 'Attestation']
 const CONVENTION_CATEGORY = 'Convention'
 const allStages = ref([])
 const allNiveaux = ref([])
+const CV_CATEGORY = 'CV'
+const cvFichiers = computed(() => (files.value || []).filter(f => f.category === CV_CATEGORY))
+const NIVEAUX_LANGUE = ['A0', 'A1.1', 'A1.2', 'A2.1', 'A2.2', 'B1.1', 'B1.2', 'B2.1', 'B2.2', 'C1.1', 'C1.2']
+const NIVEAU_CHAMPS = [
+  { field: 'oralLevel', key: 'oralLevel', label: 'Oral', color: 'green' },
+  { field: 'writtenLevel', key: 'writtenLevel', label: 'Écrit', color: 'blue' },
+]
+// Niveau de fin de session saisi depuis la fiche : même enregistrement que Bilans & attestations.
+async function saveNiveauSession(link, f, value) {
+  const s = link.session
+  const year = s ? new Date(s.dateStart).getFullYear() : null
+  const quarter = s?.sessionNumberId
+  if (!year || !quarter) return
+  const res = await apiFetch(`${API_BASE}/api/stagiaires/${user.value.id}/level`, {
+    method: 'POST', body: JSON.stringify({ field: f.field, value: value || null, year, quarter }),
+  })
+  if (!res?.ok) { autosaveError.value = 'le niveau n’a pas pu être enregistré'; return }
+  let n = allNiveaux.value.find(x => x.stagiaireId === user.value.id && x.annee === year && x.trimestre === quarter)
+  if (!n) { n = { stagiaireId: user.value.id, annee: year, trimestre: quarter }; allNiveaux.value.push(n) }
+  n[f.key] = value || null
+  lastSavedAt.value = new Date()
+}
+// Niveau initial figé : une fois enregistré, il ne change plus (sauf correction explicite).
+const modifierNiveauInitial = ref(false)
+const niveauInitialFige = computed(() => !!user.value?.niveauInitial)
+// Suggestion : premier niveau noté dans un bilan (session la plus ancienne).
+const niveauInitialSuggere = computed(() => {
+  const anciennes = [...sessionLinks.value].reverse()
+  for (const l of anciennes) {
+    if (formatNiveau(getNiveauForSession(l))) return { niveau: (getNiveauForSession(l)?.oralLevel || getNiveauForSession(l)?.writtenLevel), source: `bilan ${sessionLabel(l)}` }
+  }
+  return null
+})
 const genders = ref([])
 const marrainages = ref([])
 // Actifs d'abord, mais toujours dans la même liste — le switch et le sélecteur de raison
@@ -679,6 +786,8 @@ const marrainagesHistorique = computed(() =>
     .filter(m => !m.actif)
     .sort((a, b) => new Date(b.dateFin || b.dateDebut || 0) - new Date(a.dateFin || a.dateDebut || 0))
 )
+// Relation la plus récente terminée par une interruption (raison renseignée).
+const marrainageInterrompu = computed(() => marrainagesHistorique.value.find(m => m.raisonInactivite) || null)
 const conventionFiles = ref({})
 
 async function loadConventionFiles() {
@@ -859,7 +968,10 @@ const form = ref({
   besoinsSouhaitsFormation: null,
   besoinsSouhaitsFormationCommentaire: null,
   niveauDebutContrat: null,
-  niveauFinContrat: null
+  niveauFinContrat: null,
+  niveauInitial: null,
+  cvRemarques: null,
+  cvMisAJourLe: null
 })
 
 const sessionLinks = ref([])
@@ -1100,7 +1212,8 @@ async function loadSessionExtras() {
       const res = await apiFetch(`${API_BASE}/api/documents/bilan-session-data/${user.value.id}?year=${year}&quarter=${num}`)
       if (res && res.ok) {
         const data = await res.json()
-        bilanAvailable.value[link.sessionId] = !!data
+        // La réponse peut ne contenir que l'état du bilan (figé) : un bilan existe s'il a un·e participant·e.
+        bilanAvailable.value[link.sessionId] = !!data?.stagiaireId
       }
     } catch (e) { console.error(e) }
   }))
@@ -1189,67 +1302,71 @@ const updateRelationActif = (marrainage, actif) => updateMarrainageRelation(marr
 // explicitement (donc non affectés par le resolver).
 const pick = (o, camel, pascal) => o?.[camel] ?? o?.[pascal] ?? null
 
-function fillFormFromUser(u) {
-  form.value.firstname                          = pick(u, 'firstname', 'Firstname')
-  form.value.lastName                            = pick(u, 'lastName', 'LastName')
-  form.value.email                               = pick(u, 'email', 'Email')
-  form.value.phoneNumber                         = pick(u, 'phoneNumber', 'PhoneNumber')
-  form.value.nationality                         = pick(u, 'nationality', 'Nationality')
-  form.value.language                            = pick(u, 'language', 'Language')
+function fillFormFromUser(u, target = form.value) {
+  target.firstname                          = pick(u, 'firstname', 'Firstname')
+  target.lastName                            = pick(u, 'lastName', 'LastName')
+  target.email                               = pick(u, 'email', 'Email')
+  target.phoneNumber                         = pick(u, 'phoneNumber', 'PhoneNumber')
+  target.nationality                         = pick(u, 'nationality', 'Nationality')
+  target.language                            = pick(u, 'language', 'Language')
   const birthday                                 = pick(u, 'birthday', 'Birthday')
-  form.value.birthday                            = birthday ? moment(birthday).format('YYYY-MM-DD') : null
-  form.value.genderId                            = pick(u, 'genderId', 'GenderId')
-  form.value.contratMaori                        = pick(u, 'contratMaori', 'ContratMaori') ?? false
-  form.value.etatCivil                           = pick(u, 'etatCivil', 'EtatCivil')
-  form.value.nombreEnfants                       = pick(u, 'nombreEnfants', 'NombreEnfants')
-  form.value.adresse                             = pick(u, 'adresse', 'Adresse')
-  form.value.rue                                 = pick(u, 'rue', 'Rue')
-  form.value.npa                                 = pick(u, 'npa', 'Npa')
-  form.value.localite                            = pick(u, 'localite', 'Localite')
-  form.value.beneficiaireDe                      = pick(u, 'beneficiaireDe', 'BeneficiaireDe')
-  form.value.assistantSocialEmail                = pick(u, 'assistantSocialEmail', 'AssistantSocialEmail')
-  form.value.anneeArriveeSuisse                  = pick(u, 'anneeArriveeSuisse', 'AnneeArriveeSuisse')
-  form.value.autresLangues                       = pick(u, 'autresLangues', 'AutresLangues')
-  form.value.parcoursDepuisArriveeSuisse         = pick(u, 'parcoursDepuisArriveeSuisse', 'ParcoursDepuisArriveeSuisse')
-  form.value.parcoursFormationSuisse             = pick(u, 'parcoursFormationSuisse', 'ParcoursFormationSuisse')
-  form.value.domaineEtudeTitreObtenu             = pick(u, 'domaineEtudeTitreObtenu', 'DomaineEtudeTitreObtenu')
-  form.value.parcoursProfessionnel               = pick(u, 'parcoursProfessionnel', 'ParcoursProfessionnel')
-  form.value.besoinsSouhaitsFrancais             = pick(u, 'besoinsSouhaitsFrancais', 'BesoinsSouhaitsFrancais')
-  form.value.autre                               = pick(u, 'autre', 'Autre')
-  form.value.plusHautesEtudes                    = pick(u, 'plusHautesEtudes', 'PlusHautesEtudes')
-  form.value.plusHautesEtudesCommentaire         = pick(u, 'plusHautesEtudesCommentaire', 'PlusHautesEtudesCommentaire')
-  form.value.activiteProfSuisse                  = pick(u, 'activiteProfSuisse', 'ActiviteProfSuisse') ?? null
-  form.value.activiteProfSuisseCommentaire       = pick(u, 'activiteProfSuisseCommentaire', 'ActiviteProfSuisseCommentaire')
-  form.value.rechercheLogement                   = pick(u, 'rechercheLogement', 'RechercheLogement')
-  form.value.rechercheLogementCommentaire        = pick(u, 'rechercheLogementCommentaire', 'RechercheLogementCommentaire')
-  form.value.besoinsSouhaitsStages               = pick(u, 'besoinsSouhaitsStages', 'BesoinsSouhaitsStages')
-  form.value.besoinsSouhaitsStagesCommentaire    = pick(u, 'besoinsSouhaitsStagesCommentaire', 'BesoinsSouhaitsStagesCommentaire')
-  form.value.besoinsSouhaitsBenevolat            = pick(u, 'besoinsSouhaitsBenevolat', 'BesoinsSouhaitsBenevolat')
-  form.value.besoinsSouhaitsBenevoletCommentaire = pick(u, 'besoinsSouhaitsBenevoletCommentaire', 'BesoinsSouhaitsBenevoletCommentaire')
-  form.value.benevolatDomaines                   = pick(u, 'benevolatDomaines', 'BenevolatDomaines') || []
-  form.value.benevolatDomaineAutre               = pick(u, 'benevolatDomaineAutre', 'BenevolatDomaineAutre')
-  form.value.benevolatTypesActivite              = pick(u, 'benevolatTypesActivite', 'BenevolatTypesActivite') || []
-  form.value.besoinsSouhaitsMarrainage           = pick(u, 'besoinsSouhaitsMarrainage', 'BesoinsSouhaitsMarrainage')
-  form.value.besoinsSouhaitsMarrainageCommentaire = pick(u, 'besoinsSouhaitsMarrainageCommentaire', 'BesoinsSouhaitsMarrainageCommentaire')
+  target.birthday                            = birthday ? moment(birthday).format('YYYY-MM-DD') : null
+  target.genderId                            = pick(u, 'genderId', 'GenderId')
+  target.contratMaori                        = pick(u, 'contratMaori', 'ContratMaori') ?? false
+  target.etatCivil                           = pick(u, 'etatCivil', 'EtatCivil')
+  target.nombreEnfants                       = pick(u, 'nombreEnfants', 'NombreEnfants')
+  target.adresse                             = pick(u, 'adresse', 'Adresse')
+  target.rue                                 = pick(u, 'rue', 'Rue')
+  target.npa                                 = pick(u, 'npa', 'Npa')
+  target.localite                            = pick(u, 'localite', 'Localite')
+  target.beneficiaireDe                      = pick(u, 'beneficiaireDe', 'BeneficiaireDe')
+  target.assistantSocialEmail                = pick(u, 'assistantSocialEmail', 'AssistantSocialEmail')
+  target.anneeArriveeSuisse                  = pick(u, 'anneeArriveeSuisse', 'AnneeArriveeSuisse')
+  target.autresLangues                       = pick(u, 'autresLangues', 'AutresLangues')
+  target.parcoursDepuisArriveeSuisse         = pick(u, 'parcoursDepuisArriveeSuisse', 'ParcoursDepuisArriveeSuisse')
+  target.parcoursFormationSuisse             = pick(u, 'parcoursFormationSuisse', 'ParcoursFormationSuisse')
+  target.domaineEtudeTitreObtenu             = pick(u, 'domaineEtudeTitreObtenu', 'DomaineEtudeTitreObtenu')
+  target.parcoursProfessionnel               = pick(u, 'parcoursProfessionnel', 'ParcoursProfessionnel')
+  target.besoinsSouhaitsFrancais             = pick(u, 'besoinsSouhaitsFrancais', 'BesoinsSouhaitsFrancais')
+  target.autre                               = pick(u, 'autre', 'Autre')
+  target.plusHautesEtudes                    = pick(u, 'plusHautesEtudes', 'PlusHautesEtudes')
+  target.plusHautesEtudesCommentaire         = pick(u, 'plusHautesEtudesCommentaire', 'PlusHautesEtudesCommentaire')
+  target.activiteProfSuisse                  = pick(u, 'activiteProfSuisse', 'ActiviteProfSuisse') ?? null
+  target.activiteProfSuisseCommentaire       = pick(u, 'activiteProfSuisseCommentaire', 'ActiviteProfSuisseCommentaire')
+  target.rechercheLogement                   = pick(u, 'rechercheLogement', 'RechercheLogement')
+  target.rechercheLogementCommentaire        = pick(u, 'rechercheLogementCommentaire', 'RechercheLogementCommentaire')
+  target.besoinsSouhaitsStages               = pick(u, 'besoinsSouhaitsStages', 'BesoinsSouhaitsStages')
+  target.besoinsSouhaitsStagesCommentaire    = pick(u, 'besoinsSouhaitsStagesCommentaire', 'BesoinsSouhaitsStagesCommentaire')
+  target.besoinsSouhaitsBenevolat            = pick(u, 'besoinsSouhaitsBenevolat', 'BesoinsSouhaitsBenevolat')
+  target.besoinsSouhaitsBenevoletCommentaire = pick(u, 'besoinsSouhaitsBenevoletCommentaire', 'BesoinsSouhaitsBenevoletCommentaire')
+  target.benevolatDomaines                   = pick(u, 'benevolatDomaines', 'BenevolatDomaines') || []
+  target.benevolatDomaineAutre               = pick(u, 'benevolatDomaineAutre', 'BenevolatDomaineAutre')
+  target.benevolatTypesActivite              = pick(u, 'benevolatTypesActivite', 'BenevolatTypesActivite') || []
+  target.besoinsSouhaitsMarrainage           = pick(u, 'besoinsSouhaitsMarrainage', 'BesoinsSouhaitsMarrainage')
+  target.besoinsSouhaitsMarrainageCommentaire = pick(u, 'besoinsSouhaitsMarrainageCommentaire', 'BesoinsSouhaitsMarrainageCommentaire')
   const datePermis = pick(u, 'dateObtentionPermis', 'DateObtentionPermis')
-  form.value.dateObtentionPermis                 = datePermis ? moment(datePermis).format('YYYY-MM-DD') : null
-  form.value.titresObtenus                       = pick(u, 'titresObtenus', 'TitresObtenus')
-  form.value.anneeObtentionPermis                = pick(u, 'anneeObtentionPermis', 'AnneeObtentionPermis')
-  form.value.projetProfessionnel                 = pick(u, 'projetProfessionnel', 'ProjetProfessionnel')
-  form.value.besoinsSouhaitsSport                = pick(u, 'besoinsSouhaitsSport', 'BesoinsSouhaitsSport')
-  form.value.disponibilites                      = pick(u, 'disponibilites', 'Disponibilites')
-  form.value.souhaitGenreMarrainage              = pick(u, 'souhaitGenreMarrainage', 'SouhaitGenreMarrainage')
-  form.value.prioriteMarrainage                  = pick(u, 'prioriteMarrainage', 'PrioriteMarrainage')
-  form.value.degreInteretStage                   = pick(u, 'degreInteretStage', 'DegreInteretStage')
-  form.value.region                              = pick(u, 'region', 'Region')
-  form.value.souhaitAgeMarrainage                = pick(u, 'souhaitAgeMarrainage', 'SouhaitAgeMarrainage')
-  form.value.activiteProfOrigine                 = pick(u, 'activiteProfOrigine', 'ActiviteProfOrigine') ?? null
-  form.value.besoinsSouhaitsEmploi               = pick(u, 'besoinsSouhaitsEmploi', 'BesoinsSouhaitsEmploi')
-  form.value.besoinsSouhaitsEmploiCommentaire    = pick(u, 'besoinsSouhaitsEmploiCommentaire', 'BesoinsSouhaitsEmploiCommentaire')
-  form.value.besoinsSouhaitsFormation            = pick(u, 'besoinsSouhaitsFormation', 'BesoinsSouhaitsFormation')
-  form.value.besoinsSouhaitsFormationCommentaire = pick(u, 'besoinsSouhaitsFormationCommentaire', 'BesoinsSouhaitsFormationCommentaire')
-  form.value.niveauDebutContrat                  = pick(u, 'niveauDebutContrat', 'NiveauDebutContrat')
-  form.value.niveauFinContrat                    = pick(u, 'niveauFinContrat', 'NiveauFinContrat')
+  target.dateObtentionPermis                 = datePermis ? moment(datePermis).format('YYYY-MM-DD') : null
+  target.titresObtenus                       = pick(u, 'titresObtenus', 'TitresObtenus')
+  target.anneeObtentionPermis                = pick(u, 'anneeObtentionPermis', 'AnneeObtentionPermis')
+  target.projetProfessionnel                 = pick(u, 'projetProfessionnel', 'ProjetProfessionnel')
+  target.besoinsSouhaitsSport                = pick(u, 'besoinsSouhaitsSport', 'BesoinsSouhaitsSport')
+  target.disponibilites                      = pick(u, 'disponibilites', 'Disponibilites')
+  target.souhaitGenreMarrainage              = pick(u, 'souhaitGenreMarrainage', 'SouhaitGenreMarrainage')
+  target.prioriteMarrainage                  = pick(u, 'prioriteMarrainage', 'PrioriteMarrainage')
+  target.degreInteretStage                   = pick(u, 'degreInteretStage', 'DegreInteretStage')
+  target.region                              = pick(u, 'region', 'Region')
+  target.souhaitAgeMarrainage                = pick(u, 'souhaitAgeMarrainage', 'SouhaitAgeMarrainage')
+  target.activiteProfOrigine                 = pick(u, 'activiteProfOrigine', 'ActiviteProfOrigine') ?? null
+  target.besoinsSouhaitsEmploi               = pick(u, 'besoinsSouhaitsEmploi', 'BesoinsSouhaitsEmploi')
+  target.besoinsSouhaitsEmploiCommentaire    = pick(u, 'besoinsSouhaitsEmploiCommentaire', 'BesoinsSouhaitsEmploiCommentaire')
+  target.besoinsSouhaitsFormation            = pick(u, 'besoinsSouhaitsFormation', 'BesoinsSouhaitsFormation')
+  target.besoinsSouhaitsFormationCommentaire = pick(u, 'besoinsSouhaitsFormationCommentaire', 'BesoinsSouhaitsFormationCommentaire')
+  target.niveauDebutContrat                  = pick(u, 'niveauDebutContrat', 'NiveauDebutContrat')
+  target.niveauFinContrat                    = pick(u, 'niveauFinContrat', 'NiveauFinContrat')
+  target.niveauInitial                       = pick(u, 'niveauInitial', 'NiveauInitial')
+  target.cvRemarques                         = pick(u, 'cvRemarques', 'CvRemarques')
+  target.cvMisAJourLe                        = pick(u, 'cvMisAJourLe', 'CvMisAJourLe') ? moment(pick(u, 'cvMisAJourLe', 'CvMisAJourLe')).format('YYYY-MM-DD') : null
+  return target
 }
 
 function normalizeUser(data) {
@@ -1263,7 +1380,10 @@ function normalizeUser(data) {
     currentSessionNumber: pick(data, 'currentSessionNumber', 'CurrentSessionNumber'),
     currentSessionYear: pick(data, 'currentSessionYear', 'CurrentSessionYear'),
     profilUpdatedAt: pick(data, 'profilUpdatedAt', 'ProfilUpdatedAt'),
+    niveauInitial: pick(data, 'niveauInitial', 'NiveauInitial'),
     profilUpdatedByName: pick(data, 'profilUpdatedByName', 'ProfilUpdatedByName'),
+    identiteUpdatedAt: pick(data, 'identiteUpdatedAt', 'IdentiteUpdatedAt'),
+    identiteUpdatedByName: pick(data, 'identiteUpdatedByName', 'IdentiteUpdatedByName'),
     sessionStudents: sessionStudents.map(ss => {
       const session = pick(ss, 'session', 'Session')
       const schoolClassRoom = session ? pick(session, 'schoolClassRoom', 'SchoolClassRoom') : null
@@ -1299,6 +1419,7 @@ function normalizeMarrainage(m, participantId) {
     raisonInactivite: link ? pick(link, 'raisonInactivite', 'RaisonInactivite') : pick(m, 'raisonInactivite', 'RaisonInactivite'),
     commentaire: link ? (pick(link, 'commentaire', 'Commentaire') || '') : '',
     commentaireEnregistre: link ? (pick(link, 'commentaire', 'Commentaire') || '') : '',
+    ruptureInitiative: link ? pick(link, 'ruptureInitiative', 'RuptureInitiative') : null,
   }
 }
 
@@ -1443,20 +1564,15 @@ async function load() {
 // Champs vides envoyés comme null (un nombre vide "" faisait échouer tout l'enregistrement).
 const toPayload = (f) => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v === '' ? null : v]))
 
+// Sauvegarde automatique fiable (signalements des formatrices) :
+//  - seuls les champs modifiés ici sont envoyés ; les autres reprennent la version du serveur,
+//    relue juste avant. Deux personnes sur la même fiche n'écrasent plus les saisies l'une de l'autre ;
+//  - un champ invalide (e-mail, NPA, localité) n'empêche plus d'enregistrer le reste de la fiche :
+//    il garde sa valeur enregistrée et l'erreur reste affichée jusqu'à correction.
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
 async function save() {
   clearTimeout(autosaveTimer)
-  if (emailRule(form.value.email) !== true) {
-    autosaveError.value = "l'adresse e-mail n'est pas valide"
-    return false
-  }
-  if (npaRule(form.value.npa) !== true) {
-    autosaveError.value = 'le NPA doit comporter 4 chiffres'
-    return false
-  }
-  if (localiteRule(form.value.localite) !== true) {
-    autosaveError.value = 'la localité doit être un nom de lieu, sans indication libre'
-    return false
-  }
   if (saving.value) {
     // Un enregistrement est déjà en cours : on attend sa fin, puis on n'enregistre que s'il reste
     // des modifications.
@@ -1464,24 +1580,64 @@ async function save() {
     if (!isDirty() && !autosaveError.value) return true
   }
   saving.value = true
-  const sent = JSON.stringify(form.value)
+  const local = JSON.parse(JSON.stringify(form.value))
+  const base = formSnapshot.value ? JSON.parse(formSnapshot.value) : {}
   try {
+    // Version actuelle du serveur (une collègue a pu modifier la fiche entre-temps).
+    let serveur = base
+    const fresh = await apiFetch(`${API_BASE}/api/ApplicationUsers/${user.value.id}`)
+    if (!fresh) { autosaveError.value = 'session expirée, reconnectez-vous'; return false }
+    if (fresh.ok) serveur = fillFormFromUser(await fresh.json(), {})
+
+    // Champs invalides modifiés ici : non envoyés (valeur du serveur conservée).
+    const invalides = []
+    if (!same(local.email, base.email) && emailRule(local.email) !== true) invalides.push(['email', "l'adresse e-mail n'est pas valide"])
+    if (!same(local.npa, base.npa) && npaRule(local.npa) !== true) invalides.push(['npa', 'le NPA doit comporter 4 chiffres'])
+    if (!same(local.localite, base.localite) && localiteRule(local.localite) !== true) invalides.push(['localite', 'la localité doit être un nom de lieu, sans indication libre'])
+    const exclus = new Set(invalides.map(([k]) => k))
+
+    const payload = {}
+    for (const k of Object.keys(local)) {
+      payload[k] = !exclus.has(k) && !same(local[k], base[k]) ? local[k] : (k in serveur ? serveur[k] : local[k])
+    }
+
     const res = await apiFetch(`${API_BASE}/api/ApplicationUsers/${user.value.id}/profile`, {
       method: 'PATCH',
-      body: JSON.stringify(toPayload(form.value))
+      body: JSON.stringify(toPayload(payload))
     })
     if (!res) { autosaveError.value = 'session expirée, reconnectez-vous'; return false }
     if (res.ok) {
-      user.value.email = form.value.email
-      formSnapshot.value = sent
-      autosaveError.value = ''
+      // Report des modifications faites par une collègue sur les champs non touchés ici, sans
+      // effacer ce qui a été tapé pendant l'enregistrement.
+      for (const k of Object.keys(payload)) {
+        if (same(form.value[k], local[k]) && !same(form.value[k], payload[k]) && !exclus.has(k)) form.value[k] = payload[k]
+      }
+      const snap = { ...payload }
+      for (const k of exclus) snap[k] = serveur[k]
+      // Référence = ce qui est maintenant enregistré : ce qui a été tapé pendant l'enregistrement
+      // (ou un champ invalide) reste « à enregistrer ».
+      formSnapshot.value = JSON.stringify(snap)
+      user.value.email = payload.email
+      // « Mis à jour le … par … » renvoyé par le serveur.
+      const maj = await res.json().catch(() => null)
+      if (maj) {
+        for (const k of ['profilUpdatedAt', 'profilUpdatedByName', 'identiteUpdatedAt', 'identiteUpdatedByName']) {
+          if (maj[k] !== undefined) user.value[k] = maj[k]
+        }
+      }
+      user.value.niveauInitial = payload.niveauInitial
+      if (payload.niveauInitial) modifierNiveauInitial.value = false
       lastSavedAt.value = new Date()
+      if (invalides.length) {
+        autosaveError.value = `fiche enregistrée sauf : ${invalides.map(([, m]) => m).join(' ; ')}`
+        return false
+      }
+      autosaveError.value = ''
       return true
     }
     // L'état est affiché par la barre d'enregistrement (pas de message éphémère en plus).
-    autosaveError.value = res.status === 409 || res.status === 400
-      ? (await res.text()).replace(/^"|"$/g, '') || 'données refusées'
-      : res.status >= 500 ? 'erreur du serveur' : `erreur ${res.status}`
+    // Toujours la raison renvoyée par le serveur (champ trop long, e-mail déjà utilisé…).
+    autosaveError.value = await readApiError(res, 'données refusées')
     return false
   } catch (e) {
     autosaveError.value = 'pas de connexion au serveur'
@@ -1498,6 +1654,7 @@ onMounted(load)
 .section-blue { border-left: 4px solid #1976D2; }
 .section-red { border-left: 4px solid #C62828; }
 .section-green { border-left: 4px solid #2E7D32; }
+.section-cv { border-left: 4px solid #5E35B1; }
 /* Rubriques du suivi formatrices : un bloc par thème, couleur et numéro propres, pour qu'on
    repère immédiatement où renseigner chaque information. */
 .rubrique { border: 1px solid var(--rubrique-border); border-left: 5px solid var(--rubrique-color); border-radius: 8px; background: var(--rubrique-bg); padding: 12px 16px 16px; margin-bottom: 16px; }

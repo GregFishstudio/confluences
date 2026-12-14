@@ -19,7 +19,7 @@ namespace IdentityServerAspNetIdentity.Services
         public bool EnableSsl { get; set; } = true;
         public string User { get; set; }
         public string Password { get; set; }
-        public string From { get; set; } = "info@confluences.ch";
+        public string From { get; set; } = "noreply@confluences.ch";
         public string FromName { get; set; } = "Confluences";
     }
 
@@ -70,7 +70,7 @@ namespace IdentityServerAspNetIdentity.Services
                 var client = new SendGridClient(_sendGrid.SendGridKey);
                 var msg = new SendGridMessage
                 {
-                    From = new EmailAddress("info@confluences.ch", _sendGrid.SendGridUser ?? "Confluences"),
+                    From = new EmailAddress(string.IsNullOrWhiteSpace(_smtp.From) ? "noreply@confluences.ch" : _smtp.From, _sendGrid.SendGridUser ?? "Confluences"),
                     Subject = subject,
                     HtmlContent = htmlMessage,
                 };

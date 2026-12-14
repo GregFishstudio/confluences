@@ -70,7 +70,7 @@
             :items="user.users"
             item-title="nom"
             item-value="id"
-            label="Stagiaire"
+            label="Participant·e"
             clearable
             density="comfortable"
           />

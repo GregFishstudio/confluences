@@ -17,7 +17,7 @@ const router = useRouter()
 const headers = [
   { title: 'Date début', key: 'debut' },
   { title: 'Date fin', key: 'fin' },
-  { title: 'Stagiaire', key: 'stagiaire' },
+  { title: 'Participant·e', key: 'stagiaire' },
   { title: 'Métier', key: 'typeMetier.libelle' }
 ]
 

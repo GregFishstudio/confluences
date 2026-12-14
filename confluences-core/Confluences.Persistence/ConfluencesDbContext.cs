@@ -86,6 +86,7 @@ namespace Confluences.Persistence
         public virtual DbSet<Candidature> Candidatures => Set<Candidature>();
         public virtual DbSet<CandidatureComment> CandidatureComments => Set<CandidatureComment>();
         public virtual DbSet<CandidatureStatutChange> CandidatureStatutChanges => Set<CandidatureStatutChange>();
+        public virtual DbSet<AccompagnementRaison> AccompagnementRaisons => Set<AccompagnementRaison>();
         public virtual DbSet<ParticipantComment> ParticipantComments => Set<ParticipantComment>();
 
         protected override void OnModelCreating(ModelBuilder builder)

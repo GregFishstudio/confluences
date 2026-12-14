@@ -25,7 +25,7 @@
             {{ formatDate(c.createdAt) }}
           </span>
           <v-spacer />
-          <v-icon size="16" color="grey" style="cursor: pointer" @click="emit('delete', c[idKey])">
+          <v-icon v-if="deletable" size="16" color="grey" style="cursor: pointer" title="Supprimer cette entrée (saisie par erreur)" @click="emit('delete', c[idKey])">
             mdi-delete-outline
           </v-icon>
         </div>
@@ -67,6 +67,8 @@ const props = defineProps({
   inputLabel: { type: String, default: 'Ajouter un commentaire' },
   // Affiche seulement la date (ex. remarques AS) ; le nom reste disponible au survol.
   hideAuthor: { type: Boolean, default: false },
+  // Suppression d'une entrée saisie par erreur (désactivée pour l'historique des Inscriptions).
+  deletable: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['submit', 'delete'])

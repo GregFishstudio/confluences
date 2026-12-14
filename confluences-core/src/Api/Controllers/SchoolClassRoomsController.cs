@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Confluences.Persistence;
+using Api.Utility;
 using Microsoft.AspNetCore.Authorization;
 using Confluences.Domain.Entities;
 
@@ -42,12 +43,18 @@ namespace Api.Controllers
                 return NotFound();
             }
 
+            // Session en cours, et non la dernière créée : le groupe de la session suivante est
+            // constitué à l'avance et ne doit pas s'afficher avant son début.
+            var toutes = await _context.Sessions.AsNoTracking()
+                                .Where(s => s.SchoolClassRoomId == id)
+                                .ToListAsync();
+            var enCours = (await SessionEnCours.ChargerAsync(_context))
+                                .Choisir(toutes, schoolClassRoom.SchoolClassRoomName)?.SessionId;
+
             var sessions = await _context.Sessions
                                 .Include(s => s.SessionStudents).ThenInclude(s => s.Student)
                                 .Include(s => s.SessionTeachers).ThenInclude(s => s.Teacher)
-                                .Where(s => s.SchoolClassRoomId == id)
-                                .OrderByDescending(s => s.DateStart)
-                                .Take(1)
+                                .Where(s => s.SessionId == enCours)
                                 .ToListAsync();
 
             schoolClassRoom.Sessions = sessions;

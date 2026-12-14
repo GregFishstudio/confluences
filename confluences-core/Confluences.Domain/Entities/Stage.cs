@@ -1,4 +1,6 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace Confluences.Domain.Entities
@@ -8,9 +10,10 @@ namespace Confluences.Domain.Entities
         [Key]
         public int StageId { get; set; }
 
-        [Required]
-        [StringLength(30)]
-        public string Nom { get; set; } = string.Empty;
+        // Intitulé facultatif (ex. « Aide en cuisine — Table Suisse ») ; vide = le type d'activité
+        // et le métier servent d'intitulé.
+        [StringLength(60)]
+        public string? Nom { get; set; }
 
         [NotMapped]
         public int Year => Debut.Year;
@@ -33,6 +36,24 @@ namespace Confluences.Domain.Entities
         public bool? Trajets { get; set; }
 
         public bool? HasContract { get; set; }
+
+        // Défraiement : requis ou non, et pour quoi (Repas / Trajets ci-dessus) — précision libre.
+        public bool DefraiementRequis { get; set; }
+        [StringLength(300)]
+        public string? DefraiementPrecisions { get; set; }
+
+        // Pièces remises sur papier (sans fichier joint) : comptent comme reçues.
+        public bool AttestationRecue { get; set; }
+        public bool RapportRecu { get; set; }
+
+        // Sessions couvertes par l'expérience ("2026-4", "2027-1"…) : une même expérience peut
+        // se poursuivre sur plusieurs sessions. SessionId reste la session principale (historique).
+        public List<string> SessionsKeys { get; set; } = new();
+
+        // « Mis à jour le … par … » affiché sur la fiche.
+        public DateTime? UpdatedAt { get; set; }
+        [StringLength(200)]
+        public string? UpdatedByName { get; set; }
 
         // FK
         [Required]

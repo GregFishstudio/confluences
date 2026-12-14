@@ -107,6 +107,35 @@ namespace Api.Controllers
                 r.Year        == request.Year   &&
                 r.Quarter     == request.Quarter);
 
+            // Bilan figé (session terminée) : plus de modification possible.
+            int.TryParse(request.Quarter.TrimStart('T'), out var numero);
+            var infos = await InfosSessionBilan(request.UserId, request.Year, numero);
+            if (infos.Fige)
+                return Conflict($"Bilan figé : {infos.RaisonGel} Il ne peut plus être modifié.");
+
+            // Lignes vides et espaces superflus retirés (copier-coller).
+            request.EvaluationText             = BilanRegles.Nettoyer(request.EvaluationText);
+            request.FollowUpActions            = BilanRegles.Nettoyer(request.FollowUpActions);
+            request.SocialInsertionText        = BilanRegles.Nettoyer(request.SocialInsertionText);
+            request.DigitalSkillsText          = BilanRegles.Nettoyer(request.DigitalSkillsText);
+            request.IndividualAccompanyingText = BilanRegles.Nettoyer(request.IndividualAccompanyingText);
+            request.HomeVisitsText             = BilanRegles.Nettoyer(request.HomeVisitsText);
+            request.ObjectivesText             = BilanRegles.Nettoyer(request.ObjectivesText);
+
+            // À partir de 2027 : longueur maximale par rubrique (bilan sur une seule page).
+            var depassements = BilanRegles.Depassements(request.Year, infos.Telecours, new Dictionary<string, string?>
+            {
+                ["EvaluationText"] = request.EvaluationText,
+                ["FollowUpActions"] = request.FollowUpActions,
+                ["SocialInsertionText"] = request.SocialInsertionText,
+                ["DigitalSkillsText"] = request.DigitalSkillsText,
+                ["IndividualAccompanyingText"] = request.IndividualAccompanyingText,
+                ["HomeVisitsText"] = request.HomeVisitsText,
+                ["ObjectivesText"] = request.ObjectivesText,
+            });
+            if (depassements.Count > 0)
+                return BadRequest("Bilan non enregistré, texte trop long pour tenir sur une page : " + string.Join(" ", depassements));
+
             bool isNew = (report == null);
             if (isNew)
             {
@@ -178,7 +207,91 @@ namespace Api.Controllers
                 })
                 .FirstOrDefaultAsync();
 
-            return Ok(report);
+            int.TryParse(quarter.TrimStart('T'), out var numero);
+            var infos = await InfosSessionBilan(userId, year, numero);
+            if (report == null && !infos.Fige) return Ok(report);
+            // Champs du bilan + état : figé (lecture seule) et raison.
+            var camel = Newtonsoft.Json.JsonSerializer.Create(new Newtonsoft.Json.JsonSerializerSettings
+                { ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver() });
+            var jo = report == null ? new Newtonsoft.Json.Linq.JObject() : Newtonsoft.Json.Linq.JObject.FromObject(report, camel);
+            jo["fige"] = infos.Fige;
+            jo["raisonGel"] = infos.RaisonGel;
+            return Ok(jo);
+        }
+
+        // GET api/documents/bilans-precedents/{userId}?year=2026&quarter=4
+        // Bilans des sessions précédentes (et niveaux notés), consultables pendant la rédaction.
+        [HttpGet("bilans-precedents/{userId}")]
+        public async Task<IActionResult> GetBilansPrecedents(string userId, [FromQuery] int year, [FromQuery] string quarter)
+        {
+            int.TryParse((quarter ?? "").TrimStart('T'), out var numero);
+            var reports = (await _db.SessionReports.AsNoTracking()
+                    .Where(r => r.StagiaireId == userId && r.Year <= year)
+                    .ToListAsync())
+                .Select(r => (R: r, N: int.TryParse((r.Quarter ?? "").TrimStart('T'), out var n) ? n : 0))
+                .Where(x => x.R.Year < year || x.N < numero)
+                .OrderByDescending(x => x.R.Year).ThenByDescending(x => x.N)
+                .ToList();
+            var niveaux = await _db.StagiaireNiveaux.AsNoTracking().Where(n => n.StagiaireId == userId).ToListAsync();
+            var classes = await _db.SessionStudents.AsNoTracking()
+                .Where(ss => ss.StudentId == userId && ss.Session != null)
+                .Select(ss => new { ss.Session!.DateStart.Year, ss.Session.SessionNumberId, Classe = ss.Session.SchoolClassRoom!.SchoolClassRoomName })
+                .ToListAsync();
+
+            return Ok(reports.Select(x =>
+            {
+                var niv = niveaux.LastOrDefault(n => n.Annee == x.R.Year && n.Trimestre == x.N);
+                return new
+                {
+                    year = x.R.Year,
+                    number = x.N,
+                    classe = classes.FirstOrDefault(c => c.Year == x.R.Year && c.SessionNumberId == x.N)?.Classe,
+                    oralLevel = niv?.OralLevel,
+                    writtenLevel = niv?.WrittenLevel,
+                    evaluationText = x.R.EvaluationText,
+                    socialInsertionText = x.R.SocialInsertionText,
+                    digitalSkillsText = x.R.DigitalSkillsText,
+                    individualAccompanyingText = x.R.IndividualAccompanyingText,
+                    homeVisitsText = x.R.HomeVisitsText,
+                    followUpActions = x.R.FollowUpActions,
+                    objectivesText = x.R.ObjectivesText,
+                };
+            }));
+        }
+
+        // Groupe de la personne pour une session, et gel du bilan : un bilan est figé dès que la
+        // session suivante du groupe a commencé (ou 30 jours après la fin de la session si la
+        // suivante n'est pas encore au calendrier) — le temps de terminer les bilans.
+        private async Task<(bool Telecours, bool Fige, string? RaisonGel)> InfosSessionBilan(string userId, int year, int numero)
+        {
+            var classe = await _db.SessionStudents.AsNoTracking()
+                .Where(ss => ss.StudentId == userId && ss.Session!.DateStart.Year == year && ss.Session.SessionNumberId == numero)
+                .Select(ss => ss.Session!.SchoolClassRoom!.SchoolClassRoomName)
+                .FirstOrDefaultAsync();
+            var nom = (classe ?? "").ToLowerInvariant();
+            bool tele = nom.Contains("tele") || nom.Contains("télé");
+            string type = tele ? "telecours" : nom.Contains("a2") ? "fi_a2" : "fi_a1";
+            if (classe == null) return (tele, false, null);
+
+            var sessions = await _db.SessionFormations.AsNoTracking()
+                .Where(f => f.Type.ToLower() == type)
+                .OrderBy(f => f.StartDate)
+                .Select(f => new { f.StartDate, f.EndDate })
+                .ToListAsync();
+            var index = sessions.Select((f, i) => (f, i))
+                .Where(x => x.f.StartDate.Year == year)
+                .Select(x => x.i).Skip(numero - 1).DefaultIfEmpty(-1).First();
+            if (index < 0) return (tele, false, null);
+
+            var aujourdhui = DateTime.Today;
+            var fin = sessions[index].EndDate.Date;
+            var suivante = index + 1 < sessions.Count ? sessions[index + 1].StartDate.Date : (DateTime?)null;
+            var Fr = new System.Globalization.CultureInfo("fr-FR");
+            if (suivante.HasValue && aujourdhui >= suivante.Value)
+                return (tele, true, $"la session suivante a commencé le {suivante.Value.ToString("d MMMM yyyy", Fr)}.");
+            if (!suivante.HasValue && aujourdhui > fin.AddDays(30))
+                return (tele, true, $"la session est terminée depuis le {fin.ToString("d MMMM yyyy", Fr)}.");
+            return (tele, false, null);
         }
 
         // ──────────────────────────────────────────────────────────────────────
@@ -192,7 +305,10 @@ namespace Api.Controllers
             [FromQuery] string mesure,
             [FromQuery] string startDate  = null,   // date début session du calendrier
             [FromQuery] string endDate    = null,   // date fin session du calendrier
-            [FromQuery] string sessionName = null)
+            [FromQuery] string sessionName = null,
+            // Bilan final : le relevé de présence final (toute la session) est joint en page suivante,
+            // pour que l'AS reçoive les deux dans un seul PDF.
+            [FromQuery] bool   releve      = true)
         {
             var user = await _db.Users
                 .Include(u => u.Gender)
@@ -253,8 +369,32 @@ namespace Api.Controllers
                 report.ObjectivesText
             );
 
-            return File(doc.GeneratePdf(), "application/pdf",
-                $"Bilan-Session-{user.LastName}.pdf");
+            byte[] pdf = doc.GeneratePdf();
+
+            // Relevé final (toute la session), seulement si les dates de la session viennent du calendrier
+            // (sinon le découpage en périodes serait faux). Un échec ne bloque jamais le bilan.
+            bool datesCalendrier = !string.IsNullOrEmpty(startDate) && !string.IsNullOrEmpty(endDate);
+            if (releve && datesCalendrier)
+            {
+                try
+                {
+                    var m = (mesure ?? "").ToLower();
+                    string sessionType = m.Contains("tele") || m.Contains("télé") ? "telecours"
+                                       : m.Contains("a2") ? "fi_a2"
+                                       : m.Contains("a1") ? "fi_a1" : "fi";
+                    var periodes = ComputeSessionParts(periodStart, periodEnd, sessionType);
+                    var releveDoc = await BuildReleveAsync(user, periodStart, periodes[^1].End, periodEnd,
+                        sessionName ?? "", sessionType, 3, periodes);
+                    pdf = QuestPDF.Fluent.Document.Merge(doc, releveDoc).UseOriginalPageNumbers().GeneratePdf();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Relevé de présence non joint au bilan de {UserId}", userId);
+                }
+            }
+
+            return File(pdf, "application/pdf",
+                $"Bilan-Session-{user.LastName?.Trim()}.pdf");
         }
 
         // ──────────────────────────────────────────────────────────────────────
@@ -397,26 +537,46 @@ namespace Api.Controllers
 
             // Mois dans la session
             int moisSession = sessionMonth ?? 1;
-            int targetDays  = CalculerJoursCibles(sessionType ?? "fi", moisSession);
 
             // Date de fin de session globale — fournie par le front (ex: 18 juin pour S2)
             DateTime sessionEnd = DateTime.MinValue;
             if (!string.IsNullOrEmpty(sessionEndDate) && DateTime.TryParse(sessionEndDate, out var parsedSessionEnd))
                 sessionEnd = parsedSessionEnd.Date;
 
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+            if (user == null) return NotFound("Stagiaire introuvable.");
+
+            var docPdf = await BuildReleveAsync(user, periodStart, periodEnd, sessionEnd,
+                sessionName ?? periodLabel, sessionType ?? "fi", moisSession,
+                ParsePeriodes(parts, sessionType ?? "fi", periodStart, periodEnd));
+
+            var fileName = !string.IsNullOrEmpty(sessionName)
+                ? $"Releve-presence-{user.LastName?.Trim()}-{sessionName}-P{moisSession}.pdf"
+                : $"Releve-presence-{user.LastName?.Trim()}-{periodEnd:yyyy-MM}.pdf";
+
+            return File(docPdf.GeneratePdf(), "application/pdf", fileName);
+        }
+
+        /// <summary>
+        /// Construit le relevé de présence d'un·e participant·e : complète les jours de cours de
+        /// la session (début de session → fin de la période du relevé) avec les statuts saisis,
+        /// les fériés, les vacances et les jours hors inscription — mêmes règles que la fiche.
+        /// </summary>
+        private async Task<AttestationPresenceDocument> BuildReleveAsync(
+            ApplicationUser user, DateTime periodStart, DateTime periodEnd, DateTime sessionEnd,
+            string sessionName, string sessionType, int moisSession, List<PeriodeReleve> periodes)
+        {
+            var userId = user.Id;
             var sessionCtx = new SessionContext
             {
                 SessionMonth      = moisSession,
-                SessionType       = sessionType ?? "fi",
-                SessionTargetDays = targetDays,
-                SessionName       = sessionName ?? periodLabel,
+                SessionType       = sessionType,
+                SessionTargetDays = CalculerJoursCibles(sessionType, moisSession),
+                SessionName       = sessionName,
                 SessionStartDate  = periodStart,
                 SessionEndDate    = sessionEnd,
-                Periodes          = ParsePeriodes(parts, sessionType ?? "fi", periodStart, periodEnd),
+                Periodes          = periodes,
             };
-
-            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
-            if (user == null) return NotFound("Stagiaire introuvable.");
 
             var existingPresences = await _db.Presences
                 .AsNoTracking()
@@ -451,7 +611,7 @@ namespace Api.Controllers
                 ? d.DayOfWeek is DayOfWeek.Monday or DayOfWeek.Tuesday or DayOfWeek.Thursday
                 : d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
 
-            // Un·e stagiaire arrivé·e en cours de période ne doit pas être compté·e
+            // Un·e participant·e arrivé·e en cours de période ne doit pas être compté·e
             // "présent·e" par défaut sur les jours précédant son inscription. Symétriquement, en
             // cas d'interruption de la mesure, les jours après l'interruption sont traités pareil.
             var participationStart = user.DateDebutParticipation.HasValue && user.DateDebutParticipation.Value.Date > periodStart
@@ -481,16 +641,44 @@ namespace Api.Controllers
                     { StagiaireId = userId, Date = date, Statut = status });
             }
 
-            var docPdf = new AttestationPresenceDocument(
+            return new AttestationPresenceDocument(
                 periodStart, periodEnd, fullPresences,
                 new List<ApplicationUser> { user },
                 GetLogoBytes(), null, sessionCtx);
+        }
 
-            var fileName = !string.IsNullOrEmpty(sessionName)
-                ? $"Presence-{user.LastName}-{sessionName}-M{moisSession}.pdf"
-                : $"Presence-{user.LastName}-{periodEnd:yyyy-MM}.pdf";
+        /// <summary>
+        /// Découpage d'une session en 3 périodes — portage exact de computeSessionPartsForPdf
+        /// (AttendanceRegister.vue) : semaines réparties en 3 blocs, chaque période se terminant
+        /// le vendredi (F&amp;I) ou le jeudi (télécours) de sa dernière semaine.
+        /// </summary>
+        private static List<PeriodeReleve> ComputeSessionParts(DateTime sessStart, DateTime sessEnd, string sessionType)
+        {
+            bool isTele = (sessionType ?? "").ToLower().Contains("tele");
+            int daysBack = isTele ? 4 : 3;
+            var start = sessStart.Date.AddDays(-(((int)sessStart.DayOfWeek + 6) % 7));
+            int totalWeeks = Math.Max(3, (int)Math.Ceiling((sessEnd.Date - start).TotalDays / 7.0));
+            int b = totalWeeks / 3, extra = totalWeeks % 3;
+            int[] sizes = { b + (extra >= 2 ? 1 : 0), b + (extra >= 1 ? 1 : 0), b };
 
-            return File(docPdf.GeneratePdf(), "application/pdf", fileName);
+            var list = new List<PeriodeReleve>();
+            int wc = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                var ps = start.AddDays(wc * 7);
+                var pe = ps.AddDays(sizes[i] * 7 - daysBack);
+                if (pe > sessEnd.Date) pe = sessEnd.Date;
+                list.Add(new PeriodeReleve
+                {
+                    Label      = $"Semaines {wc + 1} à {wc + sizes[i]}",
+                    FirstWeek  = wc + 1,
+                    Start      = ps < sessStart.Date ? sessStart.Date : ps,
+                    End        = pe,
+                    TargetDays = CalculerJoursCibles(sessionType, i + 1) - (i > 0 ? CalculerJoursCibles(sessionType, i) : 0),
+                });
+                wc += sizes[i];
+            }
+            return list;
         }
 
         // ══════════════════════════════════════════════════════════════════════
@@ -600,6 +788,7 @@ namespace Api.Controllers
                 list.Add(new PeriodeReleve
                 {
                     Label      = $"Semaines {semaine} à {semaine + weeks - 1}",
+                    FirstWeek  = semaine,
                     Start      = s.Date < periodStart ? periodStart : s.Date,
                     End        = e.Date > periodEnd ? periodEnd : e.Date,
                     TargetDays = CalculerJoursCibles(sessionType, i) - (i > 1 ? CalculerJoursCibles(sessionType, i - 1) : 0),

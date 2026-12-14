@@ -71,12 +71,29 @@ namespace Confluences.Domain.Entities
         // --- Remarques générales (ex-colonne "Remarques générales/AS" de l'Excel) ---
         public string? RemarquesGenerales { get; set; }
 
+        // Remarques purement administratives (demande de décembre 2026).
+        public string? RemarquesAdministratives { get; set; }
+
+        // « AS informé-e – Pas de place » : date (et auteur·e) à laquelle l'AS a été informé·e
+        // qu'il n'y avait pas de place. Indépendant du statut, pour garder la liste d'attente
+        // (et le niveau A1/A2) de la personne. Null = pas informé·e.
+        public DateTime? AsInformePasDePlaceLe { get; set; }
+        [StringLength(200)]
+        public string? AsInformePasDePlacePar { get; set; }
+
         // --- Administration ---
         public bool InscriptionConfirmee { get; set; }
         // Reporté sur la fiche participant (ApplicationUser.ContratMaori) à l'inscription.
         public bool ContratMaori { get; set; }
         [StringLength(200)]
         public string? TransmissionAS { get; set; }
+
+        // --- Télécours : équipement et contrat ---
+        // "Tablette", "Ordinateur", "Tablette et ordinateur", "Aucun"
+        [StringLength(40)]
+        public string? EquipementInformatique { get; set; }
+        public bool ContratRemis { get; set; }
+        public bool ContratSigne { get; set; }
 
         public string? ParticipantId { get; set; }
         [ForeignKey(nameof(ParticipantId))]
@@ -88,5 +105,8 @@ namespace Confluences.Domain.Entities
 
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
+        // Auteur·e de la dernière modification (« Mis à jour le … par … »).
+        [StringLength(200)]
+        public string? UpdatedByName { get; set; }
     }
 }

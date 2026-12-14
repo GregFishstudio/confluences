@@ -59,6 +59,10 @@
         <span v-for="s in recap" :key="s.label" class="insc-recap-item" :class="{ active: filterStatuts.length === 1 && filterStatuts[0] === s.statut }" @click="toggleStatut(s.statut)">
           <i :style="{ background: s.color }" /><b>{{ s.n }}</b> {{ s.label }}
         </span>
+        <!-- Liste « AS informé-e – Pas de place » : indépendante du statut (case de la candidature) -->
+        <span class="insc-recap-item" :class="{ active: filterPasDePlace }" @click="filterPasDePlace = !filterPasDePlace">
+          <i :style="{ background: PAS_DE_PLACE_COULEUR }" /><b>{{ nbPasDePlace }}</b> {{ PAS_DE_PLACE }}
+        </span>
       </div>
     </div>
 
@@ -92,7 +96,7 @@
                   {{ abreviationMesure(c.mesureVisee) }}
                 </div>
                 <div>
-                  <div class="insc-name">{{ c.civilite ? `${c.civilite} ` : '' }}{{ c.nom }} <span class="first">{{ c.prenom }}</span></div>
+                  <div class="insc-name">{{ c.civilite ? `${c.civilite} ` : '' }}{{ nomMaj(c.nom) }} <span class="first">{{ c.prenom }}</span></div>
                   <!-- Nom ou prénom manquant : à compléter (obligatoire pour l'évaluation) -->
                   <div v-if="!c.prenom?.trim() || !c.nom?.trim()" class="insc-sub text-red-darken-2 font-weight-bold d-flex align-center ga-1">
                     <v-icon size="x-small" color="red-darken-2">mdi-account-alert-outline</v-icon>
@@ -102,7 +106,7 @@
                     <span v-if="c.mandant" class="insc-tag" :style="{ '--tag': couleurMandant(c.mandant) }">{{ c.mandant }}</span>
                     <span>{{ c.origine || '' }}</span>
                   </div>
-                  <div class="insc-sub">Demande du {{ formatDate(c.dateDemande) }}<span v-if="c.priorite != null"> · priorité {{ c.priorite }}</span></div>
+                  <div class="insc-sub d-flex align-center flex-wrap ga-1">Demande du {{ formatDate(c.dateDemande) }} <PrioriteEtoiles :value="c.priorite" /></div>
                   <v-chip v-if="c.participantId" size="x-small" color="success" variant="tonal" class="mt-1">
                     <v-icon start size="x-small">mdi-link-variant</v-icon>{{ c.participantNom }}
                   </v-chip>
@@ -126,6 +130,10 @@
                 <span class="insc-date">{{ formatDate(c.derniereRemarqueAsAContacter.createdAt) }}</span> {{ c.derniereRemarqueAsAContacter.text }}
               </div>
               <div v-if="c.contratMaori" class="insc-sub text-red font-weight-bold">Contrat Maori</div>
+              <div v-if="c.asInformePasDePlace" class="insc-sub font-weight-bold" :style="{ color: PAS_DE_PLACE_COULEUR }">
+                <v-icon size="x-small" :color="PAS_DE_PLACE_COULEUR">mdi-account-cancel-outline</v-icon>
+                {{ PAS_DE_PLACE }}<span v-if="c.asInformePasDePlaceLe"> · le {{ formatDate(c.asInformePasDePlaceLe) }}</span>
+              </div>
             </td>
             <td>
               <div class="insc-strong">{{ c.assistantSocial ? asName(c.assistantSocial) : '—' }}</div>
@@ -161,6 +169,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import PrioriteEtoiles from "@/components/PrioriteEtoiles.vue"
 import { matchesSearch } from '@/utils/search'
 import moment from 'moment/min/moment-with-locales'
 import API_BASE, { apiFetch } from '@/services/api'
@@ -170,6 +179,7 @@ import CandidatureImportDialog from '@/components/CandidatureImportDialog.vue'
 import {
   STATUTS_CANDIDATURE, MESURES, asLabel, railCandidature, abreviationMesure,
   statutCandidatureColor, statutCandidatureInk, couleurMesure, couleurMandant,
+  PAS_DE_PLACE, PAS_DE_PLACE_COULEUR, nomMaj,
 } from '@/utils/inscriptionOptions'
 
 defineProps({
@@ -185,6 +195,7 @@ const filterStatuts = ref([])
 const filterMesure = ref(null)
 const filterSession = ref(null)
 const hideRetires = ref(true)
+const filterPasDePlace = ref(false)
 
 const SORTS = [
   { title: 'Date de la demande (récente → ancienne)', value: 'date_desc' },
@@ -225,9 +236,10 @@ const filtered = computed(() => {
   let list = inScope.value
   if (hideRetires.value && !filterStatuts.value.includes('Retiré-e')) list = list.filter(c => c.statut !== 'Retiré-e')
   if (filterStatuts.value.length) list = list.filter(c => filterStatuts.value.includes(c.statut))
+  if (filterPasDePlace.value) list = list.filter(c => c.asInformePasDePlace)
   if (search.value) {
     list = list.filter(c => matchesSearch(search.value,
-      c.nom, c.prenom, c.email, c.telephone, c.origine, c.remarquesGenerales, c.derniereRemarqueAS,
+      c.nom, c.prenom, c.email, c.telephone, c.origine, c.remarquesGenerales, c.remarquesAdministratives, c.derniereRemarqueAS,
       c.notesRdv, c.evaluationNiveau, c.statut, c.assistantSocial && asLabel(c.assistantSocial)))
   }
   const byNom = (a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr')
@@ -238,7 +250,8 @@ const filtered = computed(() => {
     nom: byNom,
     session: (a, b) => sessionSortValue(a) - sessionSortValue(b) || byDate(a, b),
     mesure: (a, b) => (a.mesureVisee || '~').localeCompare(b.mesureVisee || '~', 'fr') || sessionSortValue(a) - sessionSortValue(b) || byDate(a, b),
-    priorite: (a, b) => (a.priorite ?? 99) - (b.priorite ?? 99) || byDate(a, b),
+    // Plus d'étoiles = plus prioritaire : en tête de liste.
+    priorite: (a, b) => (b.priorite ?? -1) - (a.priorite ?? -1) || byDate(a, b),
   }
   return [...list].sort(sorters[sortMode.value])
 })
@@ -250,6 +263,8 @@ const recap = computed(() => STATUTS_CANDIDATURE.map(statut => ({
   n: inScope.value.filter(c => c.statut === statut).length,
   color: statutCandidatureColor(statut),
 })))
+
+const nbPasDePlace = computed(() => inScope.value.filter(c => c.asInformePasDePlace).length)
 
 function toggleStatut(statut) {
   filterStatuts.value = (filterStatuts.value.length === 1 && filterStatuts.value[0] === statut) ? [] : [statut]

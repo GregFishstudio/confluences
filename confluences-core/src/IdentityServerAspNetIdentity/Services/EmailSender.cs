@@ -25,7 +25,7 @@ namespace IdentityServerAspNetIdentity.Services
             var client = new SendGridClient(apiKey);
             var msg = new SendGridMessage()
             {
-                From = new EmailAddress("info@confluences.ch", Options.SendGridUser),
+                From = new EmailAddress("noreply@confluences.ch", Options.SendGridUser),
                 Subject = subject,
                 PlainTextContent = message,
                 HtmlContent = message

@@ -34,6 +34,8 @@ namespace Confluences.Domain.Entities
         public string? ExtraitCasier { get; set; }
         public bool CharteSignee { get; set; }
         public string? RelanceNotes { get; set; }
+        // Statut « à relancer » : date à laquelle relancer — la fiche remonte en tête de liste ce jour-là.
+        public DateTime? DateRelance { get; set; }
         public string? RaisonInactivite { get; set; }
 
         // Région (Lausanne, Riviera, Moudon...) : déduite de la commune si vide, modifiable.
@@ -45,6 +47,9 @@ namespace Confluences.Domain.Entities
         // sert à signaler "Prendre des nouvelles" après trois mois sans suivi.
         public DateTime? CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }
+        // Auteur·e de cette dernière action (« Mis à jour le … par … »).
+        [StringLength(200)]
+        public string? UpdatedByName { get; set; }
 
         // Questionnaire d'inscription : qui l'a saisi, et quand.
         [StringLength(200)]

@@ -23,7 +23,7 @@
               <li>Entreprises</li>
               <li>Stages</li>
               <li>Contacts</li>
-              <li>Stagiaires</li>
+              <li>Participant·e·s</li>
               <li>Types & Méta-données</li>
             </ul>
           </v-card-text>

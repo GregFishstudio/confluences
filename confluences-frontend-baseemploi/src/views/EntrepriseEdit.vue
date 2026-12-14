@@ -2,7 +2,9 @@
   <v-container fluid class="pb-16">
     <v-row>
       <v-col>
-        <h1 class="text-h4 mb-4">Entreprise</h1>
+        <h1 class="text-h4">Entreprise</h1>
+        <MisAJour :le="entrepriseRef.updatedAt" :par="entrepriseRef.updatedByName" />
+        <div class="mb-4" />
       </v-col>
     </v-row>
     
@@ -183,6 +185,7 @@ import EntrepriseStageList from '@/components/EntrepriseStageList.vue';
 import EntrepriseContactList from '@/components/EntrepriseContactList.vue';
 import EntrepriseLastContactList from '@/components/EntrepriseLastContactList.vue';
 import DeleteEntreprise from '@/components/DeleteEntreprise.vue';
+import MisAJour from '@/components/MisAJour.vue';
 
 const route = useRoute();
 const router = useRouter();

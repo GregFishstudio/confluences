@@ -59,6 +59,7 @@ public async Task<ActionResult<IEnumerable<object>>> GetUsers()
             dateDebutParticipation = u.DateDebutParticipation,
             dateFinParticipation = u.DateFinParticipation,
             raisonInterruptionMesure = u.RaisonInterruptionMesure,
+            assistantSocialEmail  = u.AssistantSocialEmail,
             typeAffiliation       = u.TypeAffiliation == null ? null : new
             {
                 id   = u.TypeAffiliation.TypeAffiliationId,
@@ -79,7 +80,38 @@ public async Task<ActionResult<IEnumerable<object>>> GetUsers()
         })
         .ToListAsync();
 
-    return Ok(users);
+    // Archives : dossier dont la dernière session est terminée (date de fin du calendrier de
+    // formation) — personne non reconduite, ou partie. Une personne reconduite a une session à
+    // venir et reste active. Sans date connue dans le calendrier, le dossier n'est pas archivé.
+    var calendrier = await _context.SessionFormations.AsNoTracking()
+        .Select(f => new { f.Type, f.StartDate, f.EndDate }).ToListAsync();
+    var finParSession = new Dictionary<(string, int, int), DateTime>();
+    foreach (var g in calendrier.GroupBy(f => (f.Type.ToLower(), f.StartDate.Year)))
+    {
+        int n = 0;
+        foreach (var f in g.OrderBy(f => f.StartDate)) finParSession[(g.Key.Item1, g.Key.Year, ++n)] = f.EndDate.Date;
+    }
+    static string TypeDeClasse(string? nom)
+    {
+        var n = (nom ?? "").ToLowerInvariant();
+        return n.Contains("tele") || n.Contains("télé") ? "telecours" : n.Contains("a2") ? "fi_a2" : "fi_a1";
+    }
+    var aujourdhui = DateTime.Today;
+
+    return Ok(users.Select(u =>
+    {
+        bool archive = u.currentSessionYear.HasValue && u.currentSessionNumber.HasValue
+            && finParSession.TryGetValue((TypeDeClasse(u.niveau), u.currentSessionYear.Value, u.currentSessionNumber.Value), out var fin)
+            && fin < aujourdhui;
+        return new
+        {
+            u.id, u.prenom, u.nom, u.userName, u.email, u.phoneNumber, u.birthday, u.nationality, u.language,
+            u.localite, u.benevolatDomaines, u.benevolatDomaineAutre, u.benevolatTypesActivite,
+            u.dateDebutParticipation, u.dateFinParticipation, u.raisonInterruptionMesure, u.assistantSocialEmail,
+            u.typeAffiliation, u.niveau, u.currentSessionNumber, u.currentSessionYear,
+            isArchived = archive,
+        };
+    }));
 }
 
         // PUT: api/Users/5

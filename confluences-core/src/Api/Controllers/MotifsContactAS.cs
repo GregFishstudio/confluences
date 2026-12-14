@@ -4,12 +4,17 @@ using System.Linq;
 
 namespace Api.Controllers
 {
-    // Motif du contact avec l'AS quand une candidature passe en « AS à contacter » ou « Attente du
-    // retour AS » (allers-retours compris). Même liste et mêmes règles que le formulaire
+    // Motif du contact avec l'AS : exigé uniquement au passage (ou au retour) en « AS à contacter ».
+    // Le passage à « Attente du retour AS » n'exige rien : il conserve le motif et le commentaire
+    // saisis sous « AS à contacter » (demande de novembre 2026, qui remplace l'obligation de
+    // justifier chaque changement de statut). Mêmes règles que le formulaire
     // (frontend : utils/inscriptionOptions.js).
     public static class MotifsContactAS
     {
-        public static readonly string[] StatutsAvecMotif = { "AS à contacter", "Attente du retour AS" };
+        public static readonly string[] StatutsAvecMotif = { "AS à contacter" };
+
+        // Statuts du suivi avec l'AS : le dernier motif saisi sous « AS à contacter » reste affiché.
+        public static readonly string[] StatutsSuiviAS = { "AS à contacter", "Attente du retour AS" };
 
         // Problèmes de joignabilité : commentaire obligatoire dès la deuxième occurrence.
         public static readonly string[] Joignabilite =

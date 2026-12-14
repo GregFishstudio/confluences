@@ -268,11 +268,18 @@ h4 { font-family: var(--font-body); font-size: 1.05rem; font-weight: 700; letter
 @keyframes ray-in { from { opacity: 0; transform: translateX(-60px) scale(.6); } to { opacity: 1; transform: none; } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 
+/* Logo complet (rayons + nom) : uniquement sur smartphone, à la place des rayons seuls. */
+.hero-logo { display: none; }
+
 @media (max-width: 760px) {
-  /* Smartphone : petit rappel du logo au-dessus du titre, le texte et les boutons d'abord. */
-  .hero { padding-top: 1.25rem; }
-  .hero-grid { grid-template-columns: 1fr; gap: .75rem; }
-  .hero-rays { max-width: 58px; justify-self: start; }
+  /* Smartphone : le logo complet au-dessus du titre, puis le texte et les boutons. */
+  .hero { padding-top: 1.75rem; }
+  .hero-grid { grid-template-columns: 1fr; gap: 1.5rem; }
+  .hero-rays { display: none; }
+  .hero-logo { display: block; width: min(68%, 260px); height: auto; }
+  @media (prefers-reduced-motion: no-preference) {
+    .hero-logo { opacity: 0; animation: rise .7s ease .1s forwards; }
+  }
   .hero h1 { font-size: 2.05rem; }
   .hero .lede { font-size: 1.05rem; }
   .hero .btn-row { margin-top: 1.1rem; }

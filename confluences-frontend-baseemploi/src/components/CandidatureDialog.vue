@@ -7,7 +7,12 @@
   <v-dialog :model-value="modelValue" max-width="980" scrollable persistent @keydown.esc="attemptClose">
     <v-card rounded="lg">
       <v-card-title class="py-4 d-flex align-center">
-        {{ form.candidatureId ? 'Modifier la candidature' : 'Nouvelle candidature' }}
+        <div>
+          {{ form.candidatureId ? 'Modifier la candidature' : 'Nouvelle candidature' }}
+          <div v-if="form.candidatureId" class="mis-a-jour-ligne">
+            <MisAJour :le="form.updatedAt" :par="form.updatedByName" />
+          </div>
+        </div>
         <v-chip v-if="isDirty()" size="small" color="orange" variant="tonal" class="ml-3">Modifications non enregistrées</v-chip>
         <v-spacer />
         <v-btn v-if="form.candidatureId" icon="mdi-delete-outline" variant="text" color="error" title="Supprimer" @click="deleteDialog = true" />
@@ -67,18 +72,24 @@
             </v-select>
           </v-col>
           <v-col cols="6" md="2">
-            <v-select v-model="form.priorite" :items="[0, 1, 2, 3, 4, 5]" label="Priorité" variant="outlined" density="compact" clearable />
+            <div class="text-caption text-medium-emphasis">Priorité</div>
+            <v-rating
+              v-model="form.priorite" :length="5" density="compact" color="amber-darken-2" active-color="amber-darken-2"
+              empty-icon="mdi-star-outline" full-icon="mdi-star" clearable hover size="small"
+              title="Plus d'étoiles = plus prioritaire (cliquer à nouveau sur l'étoile pour effacer)"
+            />
           </v-col>
         </v-row>
 
-        <!-- Motif du contact avec l'AS : à chaque passage en « AS à contacter » / « Attente du retour AS » -->
-        <div v-if="STATUTS_AVEC_MOTIF.includes(form.statut)" class="motif-box pa-3 mb-4">
+        <!-- Motif du contact avec l'AS : saisi à chaque passage en « AS à contacter » ; en « Attente du
+             retour AS », le motif précédent est simplement rappelé (rien n'est exigé). -->
+        <div v-if="STATUTS_SUIVI_AS.includes(form.statut)" class="motif-box pa-3 mb-4">
           <div class="d-flex align-center flex-wrap ga-2 mb-2">
             <v-icon size="small" color="deep-orange-darken-2">mdi-account-question-outline</v-icon>
             <span class="text-subtitle-2 font-weight-bold">Motif du contact avec l'AS</span>
             <v-spacer />
             <v-btn
-              v-if="!statutChange" size="small" variant="tonal" color="deep-orange-darken-2"
+              v-if="!statutChange && STATUTS_AVEC_MOTIF.includes(form.statut)" size="small" variant="tonal" color="deep-orange-darken-2"
               :prepend-icon="nouveauContact ? 'mdi-close' : 'mdi-plus'" @click="toggleNouveauContact"
             >
               {{ nouveauContact ? 'Annuler le nouveau contact' : 'Nouveau contact avec l’AS' }}
@@ -89,7 +100,10 @@
             <span class="text-medium-emphasis"> · {{ formatDateTime(derniereSaisie.changedAt) }}<span v-if="derniereSaisie.par"> · {{ derniereSaisie.par }}</span></span>
             <div v-if="derniereSaisie.commentaire" class="text-body-2 text-medium-emphasis">{{ derniereSaisie.commentaire }}</div>
           </div>
-          <div v-else-if="!motifRequis" class="text-caption text-medium-emphasis">Aucun motif enregistré pour ce statut.</div>
+          <div v-else-if="!motifRequis" class="text-caption text-medium-emphasis">Aucun motif enregistré.</div>
+          <div v-if="form.statut === 'Attente du retour AS' && statutChange" class="text-caption text-medium-emphasis">
+            Aucun nouveau motif à saisir : la demande a été transmise à l'AS. La date et votre nom seront enregistrés.
+          </div>
           <v-row v-if="motifRequis" dense>
             <v-col cols="12" md="5">
               <v-select
@@ -114,6 +128,7 @@
             AS à contacter — remarques
           </div>
           <CommentThread
+              :deletable="false"
             v-if="form.candidatureId"
             :comments="threads.as_a_contacter" id-key="candidatureCommentId" title="Historique"
             empty-text="Aucune remarque : précisez pourquoi l'AS doit être contacté·e." input-label="Nouvelle remarque (datée automatiquement)"
@@ -128,15 +143,18 @@
         <div class="text-subtitle-2 font-weight-bold mb-2 mt-2 text-primary">Bénéficiaire</div>
         <v-row dense>
           <v-col cols="4" md="2"><v-select v-model="form.civilite" :items="CIVILITES" :label="req('Civilité')" variant="outlined" density="compact" clearable :error="isMissing('civilite')" /></v-col>
-          <v-col cols="8" md="4"><v-text-field v-model="form.nom" label="Nom *" variant="outlined" density="compact" :error="isMissing('nom')" /></v-col>
-          <v-col cols="6" md="3"><v-text-field v-model="form.prenom" :label="req('Prénom')" variant="outlined" density="compact" :error="isMissing('prenom')" /></v-col>
+          <v-col cols="8" md="4"><v-text-field v-model="form.nom" label="Nom *" variant="outlined" density="compact" :error="isMissing('nom')" :rules="[limite('nom')]" /></v-col>
+          <v-col cols="6" md="3"><v-text-field v-model="form.prenom" :label="req('Prénom')" variant="outlined" density="compact" :error="isMissing('prenom')" :rules="[limite('prenom')]" /></v-col>
           <v-col cols="6" md="3">
             <DateTextField v-model="form.dateNaissance" :label="evalReq('Date de naissance')" variant="outlined" density="compact" :error="isMissing('dateNaissance')" />
           </v-col>
-          <v-col cols="12" md="6"><v-textarea v-model="form.adresse" :label="req('Adresse')" rows="1" auto-grow variant="outlined" density="compact" :error="isMissing('adresse')" /></v-col>
-          <v-col cols="6" md="3"><v-text-field v-model="form.telephone" :label="req('Téléphone')" variant="outlined" density="compact" :error="isMissing('telephone')" /></v-col>
-          <v-col cols="6" md="3"><v-text-field v-model="form.email" :label="req('Email')" variant="outlined" density="compact" :error="isMissing('email')" /></v-col>
-          <v-col cols="6" md="3"><v-text-field v-model="form.origine" :label="evalReq('Pays d\'origine')" variant="outlined" density="compact" :error="isMissing('origine')" /></v-col>
+          <v-col cols="12" md="6"><v-textarea v-model="form.adresse" :label="responsableFormation ? evalReq('Adresse') : 'Adresse'" rows="1" auto-grow variant="outlined" density="compact" :error="isMissing('adresse')" /></v-col>
+          <v-col cols="6" md="3"><v-text-field
+              v-model="form.telephone" :label="req('Téléphone')" variant="outlined" density="compact" :error="isMissing('telephone')"
+              :rules="[limite('telephone')]" hint="Précision possible : 079 123 45 67 (mari)" persistent-hint
+            /></v-col>
+          <v-col cols="6" md="3"><v-text-field v-model="form.email" :label="req('Email')" variant="outlined" density="compact" :error="isMissing('email')" :rules="[limite('email')]" /></v-col>
+          <v-col cols="6" md="3"><v-text-field v-model="form.origine" :label="evalReq('Pays d\'origine')" variant="outlined" density="compact" :error="isMissing('origine')" :rules="[limite('origine')]" /></v-col>
           <v-col cols="6" md="3"><v-select v-model="form.mandant" :items="MANDANTS" :label="req('Mandant')" variant="outlined" density="compact" clearable :error="isMissing('mandant')" /></v-col>
         </v-row>
 
@@ -151,6 +169,7 @@
           </v-col>
           <v-col cols="12">
             <CommentThread
+              :deletable="false"
               v-if="form.candidatureId"
               :comments="threads.as" id-key="candidatureCommentId" title="Remarques AS" hide-author
               empty-text="Aucune remarque pour le moment." input-label="Ajouter une remarque (datée automatiquement)"
@@ -163,7 +182,7 @@
           </v-col>
         </v-row>
 
-        <div class="text-subtitle-2 font-weight-bold mb-2 mt-4 text-primary">Responsable pédagogique</div>
+        <div class="text-subtitle-2 font-weight-bold mb-2 mt-4 text-primary">Responsable de formation</div>
         <v-row dense>
           <v-col cols="12" md="6"><v-textarea v-model="form.notesRdv" label="Notes rdv (propositions, suivi)" rows="2" auto-grow variant="outlined" density="compact" /></v-col>
           <v-col cols="12" md="6">
@@ -174,7 +193,13 @@
             />
             <v-textarea
               v-model="form.evaluationNiveau" label="Évaluation du niveau de français" rows="2" auto-grow variant="outlined" density="compact"
-              :disabled="!form.dateEvaluation && !hasEvaluation" :hint="!form.dateEvaluation ? 'Saisissez d’abord la date de l’évaluation.' : ''" persistent-hint
+              :disabled="!form.dateEvaluation && !hasEvaluation" :hint="!form.dateEvaluation ? 'Saisissez d’abord la date de l’évaluation.' : (form.statut === 'À évaluer' || !form.statut ? 'Le statut passera à « Évalué·e » à l’enregistrement.' : '')" persistent-hint
+            />
+          </v-col>
+          <v-col cols="12">
+            <v-textarea
+              v-model="form.remarquesGenerales" label="Remarques faites lors de l'évaluation" rows="2" auto-grow
+              variant="outlined" density="compact" hide-details
             />
           </v-col>
         </v-row>
@@ -189,6 +214,9 @@
             </v-col>
             <v-col v-if="!form.dateNaissance" cols="12" md="6">
               <DateTextField v-model="form.dateNaissance" label="Date de naissance *" variant="outlined" density="compact" bg-color="white" hide-details="auto" />
+            </v-col>
+            <v-col v-if="responsableFormation && !form.adresse?.trim()" cols="12" md="6">
+              <v-text-field v-model="form.adresse" label="Adresse *" variant="outlined" density="compact" bg-color="white" hide-details />
             </v-col>
             <v-col v-if="!form.origine?.trim()" cols="12" md="6">
               <v-text-field v-model="form.origine" label="Pays d'origine *" variant="outlined" density="compact" bg-color="white" hide-details />
@@ -211,8 +239,37 @@
           <v-col cols="12" class="d-flex flex-wrap ga-4">
             <v-switch v-model="form.inscriptionConfirmee" label="Inscription confirmée" color="success" hide-details density="compact" class="flex-grow-0" />
             <v-switch v-model="form.contratMaori" label="Contrat Maori" color="red" hide-details density="compact" class="flex-grow-0" />
+            <div class="d-flex align-center flex-wrap">
+              <v-switch v-model="form.asInformePasDePlace" :label="PAS_DE_PLACE" color="brown" hide-details density="compact" class="flex-grow-0" />
+              <span v-if="form.asInformePasDePlace" class="text-caption text-medium-emphasis ml-2">
+                {{ form.asInformePasDePlaceLe ? `le ${moment.utc(form.asInformePasDePlaceLe).local().format('DD.MM.YYYY')}${form.asInformePasDePlacePar ? ` · ${form.asInformePasDePlacePar}` : ''}` : "date ajoutée à l'enregistrement" }}
+              </span>
+            </div>
+          </v-col>
+          <v-col cols="12">
+            <v-textarea
+              v-model="form.remarquesAdministratives" label="Remarques administratives" rows="2" auto-grow
+              variant="outlined" density="compact" hide-details
+            />
           </v-col>
         </v-row>
+
+        <!-- Télécours : équipement et contrat -->
+        <template v-if="form.mesureVisee === 'Télécours'">
+          <div class="text-subtitle-2 font-weight-bold mb-2 mt-2 text-primary">Télécours</div>
+          <v-row dense>
+            <v-col cols="12" md="5">
+              <v-select
+                v-model="form.equipementInformatique" :items="EQUIPEMENTS_TELECOURS" label="Dispose d'une tablette ou d'un ordinateur"
+                variant="outlined" density="compact" clearable hide-details
+              />
+            </v-col>
+            <v-col cols="12" md="7" class="d-flex flex-wrap ga-4">
+              <v-checkbox v-model="form.contratRemis" label="Contrat remis" color="primary" hide-details density="compact" class="flex-grow-0" />
+              <v-checkbox v-model="form.contratSigne" label="Contrat signé" color="success" hide-details density="compact" class="flex-grow-0" />
+            </v-col>
+          </v-row>
+        </template>
 
         <template v-if="historique.length">
           <div class="text-subtitle-2 font-weight-bold mb-2 mt-4 text-primary">Historique des statuts</div>
@@ -241,7 +298,15 @@
       <v-divider />
       <v-card-actions class="d-flex justify-end">
         <v-btn variant="text" color="grey" @click="attemptClose">Annuler</v-btn>
-        <v-btn color="primary" :loading="saving" @click="save">Enregistrer</v-btn>
+        <!-- Une seule étape : enregistrer la candidature et inscrire la personne dans la session
+             visée, sans passer par l'onglet « Participant·e·s ». -->
+        <v-btn
+          v-if="peutInscrireDirectement" color="success" variant="tonal" :loading="saving" prepend-icon="mdi-account-check-outline"
+          :title="`Enregistre puis inscrit dans ${sessionAInscrireLabel}`" @click="save({ inscrire: true })"
+        >
+          Enregistrer et inscrire ({{ sessionAInscrireLabel }})
+        </v-btn>
+        <v-btn color="primary" :loading="saving" @click="save()">Enregistrer</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -267,13 +332,16 @@ import API_BASE, { apiFetch } from '@/services/api'
 import AssistantSocialDialog from '@/components/AssistantSocialDialog.vue'
 import CommentThread from '@/components/CommentThread.vue'
 import DateTextField from '@/components/DateTextField.vue'
+import MisAJour from '@/components/MisAJour.vue'
 import { matchesSearch, normalizeSearch } from '@/utils/search'
 import { useStore } from 'vuex'
+import { useAuthStore } from '@/store/auth'
 import { useUnsavedGuard, confirmDiscard } from '@/composables/useUnsavedGuard'
 import {
   STATUTS_CANDIDATURE, MESURES, MANDANTS, CIVILITES,
   asLabel, readApiError, sessionsDuGroupe, groupeCandidature, mesureDuStatut,
-  STATUTS_AVEC_MOTIF, MOTIFS_CONTACT_AS, MOTIFS_JOIGNABILITE, commentaireMotifObligatoire,
+  STATUTS_AVEC_MOTIF, STATUTS_SUIVI_AS, MOTIFS_CONTACT_AS, MOTIFS_JOIGNABILITE, commentaireMotifObligatoire,
+  estResponsableFormation, EQUIPEMENTS_TELECOURS, LIMITES_CANDIDATURE, tropLong, PAS_DE_PLACE,
 } from '@/utils/inscriptionOptions'
 
 const props = defineProps({
@@ -287,6 +355,8 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'saved', 'assistants-changed'])
 const store = useStore()
+const authStore = useAuthStore()
+const responsableFormation = computed(() => estResponsableFormation(authStore.user?.profile))
 
 const form = ref({})
 const saving = ref(false)
@@ -324,11 +394,15 @@ const commentaireHint = computed(() => {
   }
   return 'Facultatif pour ce motif.'
 })
-// Dernière saisie du statut actuel (pour l'afficher sans le modifier).
-const derniereSaisie = computed(() => historique.value.find(h => h.statut === form.value.statut) || null)
+// Dernière saisie du statut actuel (pour l'afficher sans le modifier). En suivi AS (« AS à
+// contacter » / « Attente du retour AS ») : le dernier motif saisi, conservé pendant l'attente.
+const derniereSaisie = computed(() => STATUTS_SUIVI_AS.includes(form.value.statut)
+  ? historique.value.find(h => h.motif) || null
+  : historique.value.find(h => h.statut === form.value.statut) || null)
+const derniereSaisieStatut = computed(() => historique.value.find(h => h.statut === form.value.statut) || null)
 const statutDepuisTexte = computed(() => {
   if (statutChange.value) return 'Le changement sera daté et signé à l’enregistrement.'
-  const h = derniereSaisie.value
+  const h = derniereSaisieStatut.value
   return h ? `Depuis le ${formatDateTime(h.changedAt)}${h.par ? ` · ${h.par}` : ''}` : ''
 })
 function toggleNouveauContact() {
@@ -373,7 +447,6 @@ const REQUIRED_AT_CREATION = [
   { key: 'civilite', label: 'civilité' },
   { key: 'nom', label: 'nom' },
   { key: 'prenom', label: 'prénom' },
-  { key: 'adresse', label: 'adresse' },
   { key: 'telephone', label: 'téléphone' },
   { key: 'email', label: 'email' },
   { key: 'mandant', label: 'mandant' },
@@ -385,6 +458,9 @@ const evaluationMissing = computed(() => !hasEvaluation.value ? [] : [
   { key: 'prenom', label: 'prénom' },
   { key: 'dateNaissance', label: 'date de naissance' },
   { key: 'origine', label: "pays d'origine" },
+  // Adresse : exigée seulement pour la responsable de formation, à l'enregistrement de
+  // l'évaluation — les autres utilisatrices peuvent enregistrer sans adresse.
+  ...(responsableFormation.value ? [{ key: 'adresse', label: 'adresse' }] : []),
 ].filter(f => blank(form.value[f.key])))
 
 const missingFields = computed(() => {
@@ -398,6 +474,18 @@ const missingFields = computed(() => {
   return [...missing, ...evaluationMissing.value.filter(f => !missing.some(m => m.key === f.key)), ...motif]
 })
 const isMissing = (key) => triedSave.value && missingFields.value.some(f => f.key === key)
+
+// Champs trop longs pour la base : expliqué sous le champ dès la saisie, et l'enregistrement
+// est bloqué avec la raison (au lieu d'une erreur du serveur sans explication).
+const messageTropLong = (key) => {
+  const l = LIMITES_CANDIDATURE[key]
+  const v = form.value[key]
+  if (!l || !tropLong(v, l.max)) return null
+  const conseil = key === 'telephone' ? ' Gardez le numéro et une courte précision ; une remarque plus longue va dans les remarques.' : ''
+  return `${l.label} trop long : ${v.trim().length} caractères, ${l.max} au maximum.${conseil}`
+}
+const limite = (key) => () => messageTropLong(key) || true
+const tooLongMessages = computed(() => Object.keys(LIMITES_CANDIDATURE).map(messageTropLong).filter(Boolean))
 const req = (label) => isNew.value ? `${label} *` : label
 const evalReq = (label) => hasEvaluation.value ? `${label} *` : label
 const formatDateTime = (d) => d ? moment(d).format('DD.MM.YYYY') : ''
@@ -452,7 +540,7 @@ watch(() => props.modelValue, async (open) => {
     KINDS.forEach(loadThread)
   } else {
     form.value = {
-      dateDemande: moment().format('YYYY-MM-DD'), statut: 'À évaluer', nom: '', inscriptionConfirmee: false, contratMaori: false,
+      dateDemande: moment().format('YYYY-MM-DD'), statut: 'À évaluer', nom: '', inscriptionConfirmee: false, contratMaori: false, contratRemis: false, contratSigne: false, equipementInformatique: null, asInformePasDePlace: false, remarquesAdministratives: '',
       motifStatut: null, commentaireStatut: null,
       ...props.defaults,
       sessionsVisees: sessionsDe(props.defaults),
@@ -501,9 +589,44 @@ async function loadParticipants() {
   }
 }
 
-async function save() {
+// ─── Inscription directe depuis la candidature ───
+const sessionAInscrire = computed(() => (form.value.sessionsVisees || [])[0] || null)
+const sessionAInscrireLabel = computed(() => {
+  if (!sessionAInscrire.value) return ''
+  const [y, n] = sessionAInscrire.value.split('-')
+  return `S${n} ${y}`
+})
+const peutInscrireDirectement = computed(() => !!sessionAInscrire.value && !!groupeCandidature(form.value.mesureVisee, form.value.statut)
+  && !['Inscrit-e', 'Retiré-e'].includes(form.value.statut))
+const NOM_CLASSE = { fi_a1: 'F&I A1', fi_a2: 'F&I A2', telecours: 'Télécours A1' }
+
+async function inscrireDansSession(candidatureId) {
+  const res = await apiFetch(`${API_BASE}/api/SchoolClassRooms`)
+  const classes = res?.ok ? (await res.json()).filter(c => !c.isArchived) : []
+  const groupe = groupeCandidature(form.value.mesureVisee, form.value.statut)
+  const nom = groupe === 'telecours' && /A2/.test(form.value.statut || '') ? 'Télécours A2' : NOM_CLASSE[groupe]
+  const classe = classes.find(c => c.schoolClassRoomName === nom)
+    || classes.find(c => groupe === 'telecours' ? /t[ée]l[ée]cours/i.test(c.schoolClassRoomName) : c.schoolClassRoomName.includes(nom.slice(-2)))
+  if (!classe) throw new Error(`classe « ${nom} » introuvable`)
+  const [year, number] = sessionAInscrire.value.split('-').map(Number)
+  const r = await apiFetch(`${API_BASE}/api/Inscriptions/inscrire`, {
+    method: 'POST',
+    body: JSON.stringify({
+      year, number,
+      items: [{ studentId: form.value.participantId || null, schoolClassRoomId: classe.schoolClassRoomId, candidatureId }],
+    }),
+  })
+  if (!r?.ok) throw new Error(r ? await readApiError(r) : 'session expirée')
+  return r.json()
+}
+
+async function save({ inscrire = false } = {}) {
   triedSave.value = true
   error.value = ''
+  if (tooLongMessages.value.length) {
+    error.value = `Impossible d'enregistrer — ${tooLongMessages.value.join(' ')}`
+    return
+  }
   if (missingFields.value.length) {
     error.value = `Impossible d'enregistrer — ${missingFields.value.length > 1 ? 'champs manquants' : 'champ manquant'} : ${missingFields.value.map(f => f.label).join(', ')}.`
     return
@@ -536,10 +659,18 @@ async function save() {
       error.value = `Non enregistré : ${await readApiError(res)}`
       return
     }
+    // Statut passé à « Inscrit-e » : l'API ajoute la personne à la liste de présence de la
+    // session visée et dit si c'est fait (ou pourquoi ce n'est pas possible).
+    const reponse = await res.json().catch(() => ({}))
+    if (reponse?.updatedAt) {
+      form.value.updatedAt = reponse.updatedAt
+      form.value.updatedByName = reponse.updatedByName
+    }
+    const inscriptionAuto = reponse?.inscription || null
     if (!id) {
       // La candidature existe désormais : une nouvelle tentative la modifiera au lieu d'en
       // créer une seconde.
-      const { candidatureId } = await res.json()
+      const { candidatureId } = reponse
       form.value.candidatureId = candidatureId
       try {
         for (const kind of KINDS) {
@@ -554,9 +685,36 @@ async function save() {
         return
       }
     }
+    if (inscrire) {
+      try {
+        const { inscrits, fichesCreees } = await inscrireDansSession(form.value.candidatureId)
+        emit('saved')
+        close()
+        store.dispatch('notification/add', {
+          type: 'success',
+          message: inscrits
+            ? `Candidature enregistrée et inscription dans ${sessionAInscrireLabel.value} faite.${fichesCreees ? ' Fiche participant·e créée.' : ''}`
+            : `Candidature enregistrée (déjà inscrit·e dans ${sessionAInscrireLabel.value}).`,
+        })
+      } catch (e) {
+        emit('saved')
+        snapshot.value = serialize()
+        error.value = `Candidature enregistrée, mais l'inscription n'a pas pu être faite : ${e.message || e}`
+      }
+      return
+    }
     emit('saved')
+    if (inscriptionAuto && !inscriptionAuto.ok) {
+      // Statut enregistré, mais pas sur la liste de présence : on garde la fiche ouverte.
+      snapshot.value = serialize()
+      error.value = `Candidature enregistrée. ${inscriptionAuto.message}`
+      return
+    }
     close()
-    store.dispatch('notification/add', { type: 'success', message: 'Candidature enregistrée.' })
+    store.dispatch('notification/add', {
+      type: 'success',
+      message: inscriptionAuto ? `Candidature enregistrée. ${inscriptionAuto.message}` : 'Candidature enregistrée.',
+    })
   } catch (e) {
     error.value = `Non enregistré : connexion au serveur impossible (${e.message || e}). Réessayez.`
   } finally {
@@ -610,6 +768,7 @@ function onAsCreated(as) {
 </script>
 
 <style scoped>
+.mis-a-jour-ligne { line-height: 1; margin-top: 2px; }
 .internal-box {
   border: 1px dashed #b0a38a;
   background: #fbf8f1;

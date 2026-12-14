@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Confluences.Persistence;
+using Api.Utility;
 using Microsoft.AspNetCore.Authorization;
 using Confluences.Domain.Entities;
 
@@ -140,6 +141,7 @@ namespace Api.Controllers
                     {
                         m.MarrainageId, m.Nom, m.Prenom, m.Sexe, m.Age, m.DateNaissance, m.Commune, m.Region,
                         m.Statut, m.Email, m.Numero, m.RemarqueParrain, m.CreatedAt, m.ParticipantId,
+                        m.ExtraitCasier, m.CharteSignee, m.DateRelance,
                     })
                     .ToListAsync())
                 .Select(m => new TableauMarraineDto
@@ -147,6 +149,7 @@ namespace Api.Controllers
                     Id = m.MarrainageId, Nom = m.Nom, Prenom = m.Prenom, Sexe = m.Sexe, Age = AgeDe(m.DateNaissance) ?? m.Age,
                     Commune = m.Commune, Region = m.Region, Statut = m.Statut, Email = m.Email, Numero = m.Numero,
                     Remarque = m.RemarqueParrain, CreatedAt = m.CreatedAt, LegacyParticipantId = m.ParticipantId,
+                    ExtraitCasier = m.ExtraitCasier, CharteSignee = m.CharteSignee, DateRelance = m.DateRelance,
                 })
                 .ToList();
 
@@ -155,6 +158,8 @@ namespace Api.Controllers
                 {
                     MarrainageId = mp.MarrainageId, ParticipantId = mp.ParticipantId, DateDebut = mp.DateDebut,
                     DateFin = mp.DateFin, Actif = mp.Actif, RaisonInactivite = mp.RaisonInactivite, Commentaire = mp.Commentaire,
+                    StatutAnnonceAS = mp.StatutAnnonceAS, DateAnnonceAS = mp.DateAnnonceAS,
+                    RuptureInitiative = mp.RuptureInitiative, ConventionFilleulSignee = mp.ConventionFilleulSignee,
                 })
                 .ToListAsync();
             // Ancien lien unique Marrainage.ParticipantId sans ligne de relation : considéré en cours.
@@ -187,7 +192,34 @@ namespace Api.Controllers
                 })
                 .ToList();
 
-            return Ok(new { marraines, relations, participants });
+            // Pièces du dossier (onglet « Casier et convention manquants ») : extrait de casier et
+            // convention du parrain / de la marraine (documents de la fiche marrainage), convention
+            // du/de la filleul·e (documents de sa fiche participant·e).
+            var docsMarraines = (await _context.MarrainageFiles.AsNoTracking()
+                    .Select(f => new { f.MarrainageId, f.Category }).ToListAsync())
+                .GroupBy(f => f.MarrainageId)
+                .ToDictionary(g => g.Key, g => g.Select(f => f.Category ?? "").ToList());
+            var conventionsFilleuls = (await _context.ParticipantFiles.AsNoTracking()
+                    .Where(f => f.Category == "Convention")
+                    .Select(f => f.StudentId).Distinct().ToListAsync())
+                .ToHashSet();
+            var dossiers = new
+            {
+                marraines = marraines.Select(m =>
+                {
+                    var docs = docsMarraines.GetValueOrDefault(m.Id) ?? new List<string>();
+                    return new
+                    {
+                        id = m.Id,
+                        casier = docs.Contains("Extrait de casier judiciaire") || !string.IsNullOrWhiteSpace(m.ExtraitCasier),
+                        convention = docs.Contains("Convention") || docs.Contains("Charte") || m.CharteSignee,
+                    };
+                }),
+                filleuls = relations.Select(r => r.ParticipantId).Distinct()
+                    .Select(id => new { id, convention = conventionsFilleuls.Contains(id) || relations.Any(r => r.ParticipantId == id && r.ConventionFilleulSignee) }),
+            };
+
+            return Ok(new { marraines, relations, participants, dossiers });
         }
 
         // GET: api/Marrainages/5
@@ -237,6 +269,7 @@ namespace Api.Controllers
             marrainage.Nom = NomEnMajuscules(marrainage.Nom);
             marrainage.CreatedAt = System.DateTime.UtcNow;
             marrainage.UpdatedAt = marrainage.CreatedAt;
+            marrainage.UpdatedByName = await SuiviModif.NomAsync(_context, User);
 
             _context.Marrainages.Add(marrainage);
             await _context.SaveChangesAsync();
@@ -289,6 +322,7 @@ namespace Api.Controllers
                     incoming.MarrainageId = 0;
                     incoming.CreatedAt = System.DateTime.UtcNow;
                     incoming.UpdatedAt = incoming.CreatedAt;
+                    incoming.UpdatedByName = await SuiviModif.NomAsync(_context, User);
                     _context.Marrainages.Add(incoming);
                     result.Add(incoming);
                     if (!string.IsNullOrEmpty(key)) existingByNom[key] = incoming;
@@ -317,10 +351,13 @@ namespace Api.Controllers
                     MarrainageId = id,
                     ParticipantId = dto.ParticipantId,
                     DateDebut = dto.DateDebut ?? DebutDuMois(System.DateTime.Today),
-                    Actif = true
+                    Actif = true,
+                    // Nouvelle relation : à annoncer à l'AS du/de la filleul·e.
+                    StatutAnnonceAS = "a_annoncer",
                 });
                 AlignerStatutSurRelationActive(marrainage);
                 marrainage.UpdatedAt = System.DateTime.UtcNow;
+                marrainage.UpdatedByName = await SuiviModif.NomAsync(_context, User);
                 await _context.SaveChangesAsync();
             }
 
@@ -351,7 +388,17 @@ namespace Api.Controllers
             var link = await _context.MarrainageParticipants
                 .SingleOrDefaultAsync(mp => mp.MarrainageId == id && mp.ParticipantId == participantId);
 
-            if (link == null) return NotFound();
+            // Lien historique (Marrainage.ParticipantId) sans ligne MarrainageParticipant :
+            // on crée la ligne à la première modification pour pouvoir y enregistrer les dates.
+            if (link == null)
+            {
+                var estLienHistorique = await _context.Marrainages
+                    .AnyAsync(m => m.MarrainageId == id && m.ParticipantId == participantId);
+                if (!estLienHistorique) return NotFound();
+
+                link = new MarrainageParticipant { MarrainageId = id, ParticipantId = participantId };
+                _context.MarrainageParticipants.Add(link);
+            }
 
             link.DateDebut = dto.DateDebut.HasValue ? DebutDuMois(dto.DateDebut.Value) : null;
             link.DateFin = dto.DateFin.HasValue ? DebutDuMois(dto.DateFin.Value) : null;
@@ -360,11 +407,25 @@ namespace Api.Controllers
             // Absent (null) = inchangé, pour les appels qui ne gèrent pas le commentaire ; "" l'efface.
             if (dto.Commentaire != null)
                 link.Commentaire = string.IsNullOrWhiteSpace(dto.Commentaire) ? null : dto.Commentaire.Trim();
+            // Champs facultatifs (absents = inchangés) : annonce à l'AS, initiative de la rupture,
+            // convention du/de la filleul·e.
+            if (dto.StatutAnnonceAS != null)
+            {
+                var statut = string.IsNullOrWhiteSpace(dto.StatutAnnonceAS) ? null : dto.StatutAnnonceAS.Trim();
+                if (statut == "annonce" && link.StatutAnnonceAS != "annonce") link.DateAnnonceAS = System.DateTime.Today;
+                if (statut != "annonce") link.DateAnnonceAS = null;
+                link.StatutAnnonceAS = statut;
+            }
+            if (dto.RuptureInitiative != null)
+                link.RuptureInitiative = string.IsNullOrWhiteSpace(dto.RuptureInitiative) ? null : dto.RuptureInitiative.Trim();
+            if (link.Actif) link.RuptureInitiative = null;
+            if (dto.ConventionFilleulSignee.HasValue) link.ConventionFilleulSignee = dto.ConventionFilleulSignee.Value;
             var parent = await _context.Marrainages.FindAsync(id);
             if (parent != null)
             {
                 if (link.Actif) AlignerStatutSurRelationActive(parent);
                 parent.UpdatedAt = System.DateTime.UtcNow;
+                parent.UpdatedByName = await SuiviModif.NomAsync(_context, User);
             }
 
             await _context.SaveChangesAsync();
@@ -381,6 +442,8 @@ namespace Api.Controllers
 
             marrainage.Actif = dto.Actif;
             marrainage.RaisonInactivite = dto.Actif ? null : dto.RaisonInactivite;
+            marrainage.UpdatedAt = System.DateTime.UtcNow;
+            marrainage.UpdatedByName = await SuiviModif.NomAsync(_context, User);
 
             await _context.SaveChangesAsync();
 
@@ -525,6 +588,7 @@ namespace Api.Controllers
             _context.Entry(marrainage).Property(m => m.QuestionnaireSaisiPar).IsModified = false;
             _context.Entry(marrainage).Property(m => m.QuestionnaireSaisiLe).IsModified = false;
             marrainage.UpdatedAt = System.DateTime.UtcNow;
+            marrainage.UpdatedByName = await SuiviModif.NomAsync(_context, User);
 
             try
             {
@@ -542,7 +606,8 @@ namespace Api.Controllers
                 }
             }
 
-            return NoContent();
+            // Pour l'affichage « Mis à jour le … par … » sans recharger la fiche.
+            return Ok(new { marrainage.UpdatedAt, marrainage.UpdatedByName });
         }
 
         // DELETE: api/Marrainages/5
@@ -593,10 +658,17 @@ namespace Api.Controllers
         public bool Actif { get; set; } = true;
         public string? RaisonInactivite { get; set; }
         public string? Commentaire { get; set; }
+        // Absents (null) = inchangés.
+        public string? StatutAnnonceAS { get; set; }
+        public string? RuptureInitiative { get; set; }
+        public bool? ConventionFilleulSignee { get; set; }
     }
 
     public class TableauMarraineDto
     {
+        public string? ExtraitCasier { get; set; }
+        public bool CharteSignee { get; set; }
+        public System.DateTime? DateRelance { get; set; }
         public int Id { get; set; }
         public string Nom { get; set; } = string.Empty;
         public string Prenom { get; set; } = string.Empty;
@@ -624,6 +696,10 @@ namespace Api.Controllers
         public string? Commentaire { get; set; }
         // Ancien lien Marrainage.ParticipantId : pas de ligne de relation, donc non modifiable ici.
         public bool Legacy { get; set; }
+        public string? StatutAnnonceAS { get; set; }
+        public System.DateTime? DateAnnonceAS { get; set; }
+        public string? RuptureInitiative { get; set; }
+        public bool ConventionFilleulSignee { get; set; }
     }
 
     public class StatutDto

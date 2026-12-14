@@ -83,3 +83,24 @@ export function prendreDesNouvelles(marrainage) {
   limite.setMonth(limite.getMonth() - DELAI_NOUVELLES_MOIS)
   return last < limite
 }
+
+// ─── Annonce de la relation à l'AS du/de la filleul·e ───
+export const ANNONCE_AS = [
+  { value: 'a_annoncer', title: 'À annoncer', color: 'red' },
+  { value: 'annonce', title: 'Annoncé', color: 'success' },
+  { value: 'non_concerne', title: 'Non concerné', color: 'grey' },
+]
+export const annonceInfo = (v) => ANNONCE_AS.find(a => a.value === v) || null
+// Relations de la fiche encore à annoncer (en cours uniquement).
+export const relationsAAnnoncer = (m) => (m.participantLinks || []).filter(l => l.actif && l.statutAnnonceAS === 'a_annoncer')
+
+// ─── Fin de relation : de qui vient la rupture ───
+export const RUPTURE_INITIATIVE = [
+  { value: 'marraine', title: 'Du parrain / de la marraine' },
+  { value: 'filleul', title: 'Du ou de la filleul·e' },
+  { value: 'les_deux', title: 'Des deux' },
+]
+export const ruptureLabel = (v) => RUPTURE_INITIATIVE.find(r => r.value === v)?.title || ''
+
+// ─── À relancer : date de relance atteinte ───
+export const relanceEchue = (m) => m.statut === 'a_relancer' && !!m.dateRelance && new Date(m.dateRelance) <= new Date(new Date().toDateString())

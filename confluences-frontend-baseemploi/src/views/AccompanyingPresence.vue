@@ -38,7 +38,7 @@
           <v-text-field
             v-model="search"
             append-icon="mdi-magnify"
-            label="Rechercher un participant..."
+            label="Rechercher un·e participant·e…"
             variant="outlined" density="compact" clearable hide-details
             bg-color="white"
           />
@@ -50,6 +50,26 @@
           </v-btn>
         </v-col>
       </v-row>
+
+      <!-- Totaux : accompagnements par type, total global, personnes sans accompagnement -->
+      <div class="acco-recap mx-4 mb-3">
+        <div class="acco-recap__total">
+          <span class="n">{{ totalAccoGlobal }}</span>
+          <span class="l">accompagnement{{ totalAccoGlobal > 1 ? 's' : '' }} · {{ filteredUsers.length }} participant·e{{ filteredUsers.length > 1 ? 's' : '' }}</span>
+        </div>
+        <div class="acco-recap__types">
+          <span v-for="col in accompanyingCols" :key="col.key" class="acco-recap__type">
+            <b>{{ totalParColonne(col.key) }}</b> {{ col.label }}
+          </span>
+        </div>
+        <v-chip
+          v-if="sansAcco.length" color="orange-darken-2" variant="tonal" size="small" prepend-icon="mdi-account-alert-outline"
+          :title="sansAcco.map(u => `${u.prenom} ${u.nom}`).join(', ')" @click="filtreSansAcco = !filtreSansAcco"
+        >
+          {{ sansAcco.length }} sans accompagnement<span v-if="sansAccoSansRaison.length">&nbsp;· {{ sansAccoSansRaison.length }} sans raison</span>
+          <v-icon end size="small">{{ filtreSansAcco ? 'mdi-filter-remove-outline' : 'mdi-filter-outline' }}</v-icon>
+        </v-chip>
+      </div>
 
       <!-- Légende -->
       <div class="d-flex flex-wrap align-center gap-2 px-4 pb-3">
@@ -70,7 +90,7 @@
       <v-card-text class="pa-2 d-md-none">
         <div v-if="!isLoading && filteredUsers.length === 0" class="text-center pa-8 text-grey">
           <v-icon size="large" color="grey-lighten-1">mdi-account-search-outline</v-icon>
-          <div class="mt-2">Aucun participant trouvé.</div>
+          <div class="mt-2">Aucun·e participant·e trouvé·e.</div>
         </div>
 
         <v-card
@@ -89,6 +109,9 @@
               <div class="text-caption text-grey text-uppercase">{{ user.userName }}</div>
               <v-chip size="x-small" color="primary" variant="tonal" class="mt-1">
                 {{ getUserSessionInfo(user) }}
+              </v-chip>
+              <v-chip v-if="totalAcco(user.id) === 0" size="x-small" color="orange-darken-2" variant="tonal" class="mt-1 ml-1" @click="ouvrirRaison(user)">
+                Sans accompagnement{{ raisons[user.id] ? '' : ' — raison ?' }}
               </v-chip>
             </div>
             <v-btn icon size="small" color="grey-darken-1" variant="tonal"
@@ -156,6 +179,9 @@
                     {{ col.label }}
                   </div>
                 </th>
+                <th class="activity-header acco-header total-header">
+                  <div class="header-content">Total accomp.</div>
+                </th>
                 <th v-for="col in workshopCols" :key="col.key" class="activity-header atelier-header">
                   <div class="header-content">
                     <v-icon size="x-small" class="mr-1">mdi-hammer-wrench</v-icon>
@@ -166,7 +192,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="user in filteredUsers" :key="user.id" :data-user-id="user.id" class="table-row">
+              <tr v-for="user in filteredUsers" :key="user.id" :data-user-id="user.id" class="table-row" :class="{ 'row-sans-acco': totalAcco(user.id) === 0 }">
                 <td class="sticky-col name-col">
                   <div class="user-info">
                     <div class="name participant-name-link" @click="openParticipantPage(user)">{{ user.prenom }} {{ user.nom }}</div>
@@ -191,6 +217,15 @@
                   </div>
                 </td>
 
+                <td class="total-cell" :class="{ 'total-cell--zero': totalAcco(user.id) === 0 }">
+                  <template v-if="totalAcco(user.id) > 0"><b>{{ totalAcco(user.id) }}</b></template>
+                  <div v-else class="sans-acco">
+                    <v-btn size="x-small" :color="raisons[user.id] ? 'grey-darken-1' : 'orange-darken-2'" variant="tonal" prepend-icon="mdi-comment-question-outline" @click.stop="ouvrirRaison(user)">
+                      {{ raisons[user.id] ? 'Raison' : 'Raison ?' }}
+                    </v-btn>
+                    <div v-if="raisons[user.id]" class="sans-acco__raison" :title="raisons[user.id].raison">{{ raisons[user.id].raison }}</div>
+                  </div>
+                </td>
                 <td
                   v-for="col in workshopCols" :key="col.key"
                   class="interactive-cell atelier-cell"
@@ -212,9 +247,17 @@
                   </v-btn>
                 </td>
               </tr>
+              <!-- Totaux par type -->
+              <tr v-if="filteredUsers.length" class="totals-row">
+                <td class="sticky-col name-col"><b>Total</b></td>
+                <td v-for="col in accompanyingCols" :key="'t' + col.key" class="text-center"><b>{{ totalParColonne(col.key) }}</b></td>
+                <td class="text-center total-cell"><b>{{ totalAccoGlobal }}</b></td>
+                <td v-for="col in workshopCols" :key="'t' + col.key" class="text-center"><b>{{ totalParColonne(col.key) }}</b></td>
+                <td class="sticky-col actions-col" />
+              </tr>
               <tr v-if="!isLoading && filteredUsers.length === 0">
-                <td :colspan="2 + workshopCols.length + accompanyingCols.length" class="text-center pa-8 text-grey">
-                  Aucun participant trouvé.
+                <td :colspan="3 + workshopCols.length + accompanyingCols.length" class="text-center pa-8 text-grey">
+                  Aucun·e participant·e trouvé·e.
                 </td>
               </tr>
             </tbody>
@@ -222,6 +265,27 @@
         </div>
       </v-card-text>
     </v-card>
+
+    <!-- ════════ Raison : personne sans accompagnement ════════ -->
+    <v-dialog v-model="raisonDialog.ouvert" max-width="520">
+      <v-card rounded="lg">
+        <v-card-title class="py-4">Pas d'accompagnement — {{ raisonDialog.user?.prenom }} {{ raisonDialog.user?.nom }}</v-card-title>
+        <v-card-text>
+          <div class="text-body-2 mb-3">Précisez pourquoi cette personne n'a eu aucun accompagnement pendant {{ currentPeriodLabel }}.</div>
+          <v-combobox
+            v-model="raisonDialog.texte" :items="RAISONS_TYPES" label="Raison" variant="outlined" density="compact"
+            hint="Choisissez une raison ou écrivez-la." persistent-hint
+          />
+          <div v-if="raisons[raisonDialog.user?.id]?.updatedByName" class="text-caption text-grey mt-2">
+            Saisie par {{ raisons[raisonDialog.user.id].updatedByName }} le {{ formatDateLong(raisons[raisonDialog.user.id].updatedAt) }}
+          </div>
+        </v-card-text>
+        <v-card-actions class="d-flex justify-end">
+          <v-btn variant="text" @click="raisonDialog.ouvert = false">Annuler</v-btn>
+          <v-btn color="primary" :loading="raisonDialog.enCours" @click="enregistrerRaison">Enregistrer</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <!-- ════════ Modal éditeur de dates ════════ -->
     <v-dialog v-model="editorDialog" max-width="760px"> <v-card v-if="editingCell" rounded="lg">
@@ -592,13 +656,14 @@ const matchesGroup = (user, groupValue) => {
 
 const groupCount = (val) => users.value.filter(u => matchesGroup(u, val)).length
 
+const usersDuGroupe = computed(() => users.value.filter(u => matchesGroup(u, groups[activeTab.value].value)))
 const filteredUsers = computed(() => {
-  const groupValue = groups[activeTab.value].value
-  let list = users.value.filter(u => matchesGroup(u, groupValue))
+  let list = usersDuGroupe.value
+  if (filtreSansAcco.value) list = list.filter(u => totalAcco(u.id) === 0)
   if (search.value) {
     list = list.filter(u => matchesSearch(search.value, u.nom, u.prenom, u.userName))
   }
-   list = list.sort((a, b) =>
+  list = [...list].sort((a, b) =>
     (a.nom || '').localeCompare((b.nom || ''), 'fr', { sensitivity: 'base' })
   )
   return list
@@ -673,6 +738,7 @@ const loadMatrix = async () => {
       })
       presencesMatrix.value = matrix
     }
+    loadRaisons()
   } catch (e) { console.error(e) }
   finally { isLoading.value = false }
 }
@@ -727,6 +793,42 @@ const openSummary = (user) => {
 }
 
 const getDatesCount  = (userId, key) => presencesMatrix.value[userId]?.[key]?.length || 0
+
+// ─── Totaux et personnes sans accompagnement ───
+const totalAcco = (userId) => accompanyingCols.value.reduce((n, c) => n + getDatesCount(userId, c.key), 0)
+const totalParColonne = (key) => filteredUsers.value.reduce((n, u) => n + getDatesCount(u.id, key), 0)
+const totalAccoGlobal = computed(() => filteredUsers.value.reduce((n, u) => n + totalAcco(u.id), 0))
+const sansAcco = computed(() => usersDuGroupe.value.filter(u => totalAcco(u.id) === 0))
+const sansAccoSansRaison = computed(() => sansAcco.value.filter(u => !raisons.value[u.id]))
+const filtreSansAcco = ref(false)
+const raisons = ref({})
+const RAISONS_TYPES = ['Arrivé·e en cours de session', 'Absences prolongées', 'Pas de besoin identifié', 'Accompagnement par un autre service', 'Refus de la personne', 'Mesure interrompue']
+const raisonDialog = ref({ ouvert: false, user: null, texte: '', enCours: false })
+const formatDateLong = (d) => d ? moment(d).format('DD.MM.YYYY') : ''
+async function loadRaisons() {
+  try {
+    const res = await authFetch(`${API_BASE}/api/accompanying/raisons?annee=${currentYear.value}&session=${currentQuarter.value}`)
+    if (res?.ok) raisons.value = Object.fromEntries((await res.json()).map(r => [r.userId, r]))
+  } catch (e) { console.error('loadRaisons:', e) }
+}
+function ouvrirRaison(user) {
+  raisonDialog.value = { ouvert: true, user, texte: raisons.value[user.id]?.raison || '', enCours: false }
+}
+async function enregistrerRaison() {
+  const d = raisonDialog.value
+  d.enCours = true
+  try {
+    const res = await authFetch(`${API_BASE}/api/accompanying/raisons`, {
+      method: 'PUT',
+      body: JSON.stringify({ userId: d.user.id, annee: currentYear.value, sessionNumber: currentQuarter.value, raison: d.texte || '' }),
+    })
+    if (res?.ok) {
+      if (res.status === 204) delete raisons.value[d.user.id]
+      else raisons.value[d.user.id] = await res.json()
+      d.ouvert = false
+    } else alert('Erreur lors de la sauvegarde.')
+  } finally { d.enCours = false }
+}
 const getSortedDates = (userId, key) => [...(presencesMatrix.value[userId]?.[key] || [])].sort()
 const formatDate     = (d) => moment(d).format('DD.MM')
 
@@ -898,4 +1000,16 @@ onMounted(async () => {
 .acco-chip    { background: #EFF6FF; border: 1px solid #BFDBFE; }
 .atelier-chip { background: #F0FDF4; border: 1px solid #BBF7D0; }
 .chip-label { font-size: 0.68rem; font-weight: 600; color: #374151; line-height: 1.2; margin-bottom: 4px; }
+
+/* Totaux et personnes sans accompagnement */
+.acco-recap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 10px 14px; border-radius: 10px; background: #F5F9FF; border: 1px solid #DCE8F7; }
+.acco-recap__total .n { font-size: 1.4rem; font-weight: 700; color: #1565C0; margin-right: 6px; }
+.acco-recap__total .l { font-size: .85rem; color: #546E7A; }
+.acco-recap__types { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .85rem; color: #37474F; }
+.total-cell { text-align: center; background: #EEF5FC; min-width: 90px; }
+.total-cell--zero { background: #FFF3E0; }
+.row-sans-acco .name-col { box-shadow: inset 4px 0 0 #FB8C00; }
+.sans-acco { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; }
+.sans-acco__raison { font-size: .72rem; color: #6D4C41; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.totals-row td { background: #F5F5F5; border-top: 2px solid #CFD8DC; padding: 8px 4px; }
 </style>

@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Authorization;
 using System.Security.Claims;
 using AutoMapper;
 using Api.ViewModel;
+using Api.Utility;
 using Confluences.Domain.Entities;
 
 namespace Api.Controllers
@@ -178,6 +179,8 @@ namespace Api.Controllers
                 return BadRequest();
             }
 
+            entrepris.UpdatedAt = DateTime.UtcNow;
+            entrepris.UpdatedByName = await SuiviModif.NomAsync(_context, User);
             _context.Entry(entrepris).State = EntityState.Modified;
 
             try
@@ -196,7 +199,8 @@ namespace Api.Controllers
                 }
             }
 
-            return NoContent();
+            // Pour l'affichage « Mis à jour le … par … » sans recharger la fiche.
+            return Ok(new { entrepris.UpdatedAt, entrepris.UpdatedByName });
         }
 
         // POST: api/Entreprise
@@ -209,6 +213,8 @@ namespace Api.Controllers
 
             string userId = User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier).Value;
             entreprise.CreateurId = userId;
+            entreprise.UpdatedAt = DateTime.UtcNow;
+            entreprise.UpdatedByName = await SuiviModif.NomAsync(_context, User);
 
             _context.Entreprises.Add(entreprise);
             await _context.SaveChangesAsync();

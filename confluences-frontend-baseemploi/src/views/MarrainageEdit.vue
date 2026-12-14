@@ -4,8 +4,11 @@
       <v-btn icon variant="text" @click="goBack" class="mr-2">
         <v-icon>mdi-arrow-left</v-icon>
       </v-btn>
-      <div class="text-h5 font-weight-bold flex-grow-1">
-        {{ isNew ? 'Nouveau marrainage' : `${form.prenom} ${form.nom}` }}
+      <div class="flex-grow-1">
+        <div class="text-h5 font-weight-bold">
+          {{ isNew ? 'Nouveau marrainage' : `${form.prenom} ${form.nom}` }}
+        </div>
+        <MisAJour v-if="!isNew" :le="maj.le" :par="maj.par" />
       </div>
 
       <v-dialog v-if="!isNew" v-model="confirmDeleteDialog" max-width="480">
@@ -92,6 +95,13 @@
                 persistent-hint
               />
             </v-col>
+            <!-- À relancer : date de relance (la fiche remonte en tête de liste ce jour-là) -->
+            <v-col v-if="form.statut === 'a_relancer'" cols="6">
+              <v-text-field
+                v-model="form.dateRelance" type="date" label="Date de relance" variant="outlined" density="compact"
+                hint="Ce jour-là, la fiche passe en tête de la liste des marrainages." persistent-hint
+              />
+            </v-col>
             <v-col cols="12" class="d-flex align-center flex-wrap ga-1">
               <span class="text-caption text-medium-emphasis mr-1">Affiché dans la liste :</span>
               <v-chip
@@ -117,12 +127,12 @@
             <v-row dense>
               <v-col cols="12" md="3">
                 <MoisAnneeField
-                  :model-value="rel.dateDebut" label="Début (mois et année)" :disabled="rel.legacy"
+                  :model-value="rel.dateDebut" label="Début (mois et année)"
                   @update:model-value="v => updateRelation(rel, { dateDebut: v })"
                 />
                 <MoisAnneeField
                   v-if="!rel.actif" class="mt-2"
-                  :model-value="rel.dateFin" label="Fin (mois et année)" :disabled="rel.legacy"
+                  :model-value="rel.dateFin" label="Fin (mois et année)"
                   @update:model-value="v => updateRelation(rel, { dateFin: v })"
                 />
               </v-col>
@@ -147,7 +157,32 @@
                   label="Actif" :color="rel.actif ? 'success' : 'error'" hide-details
                 />
               </v-col>
-              <v-col cols="6" md="9" v-if="!rel.actif" class="d-flex align-center ga-1">
+              <!-- Annonce de la relation à l'AS du/de la filleul·e -->
+              <v-col cols="6" md="3">
+                <v-select
+                  :model-value="rel.statutAnnonceAS" :items="ANNONCE_AS" label="Annonce à l'AS"
+                  variant="outlined" density="compact" hide-details clearable
+                  :hint="rel.dateAnnonceAS ? `Annoncé le ${formatDateCourte(rel.dateAnnonceAS)}` : ''" persistent-hint
+                  @update:model-value="v => updateRelation(rel, { statutAnnonceAS: v || '' })"
+                >
+                  <template #selection="{ item }"><v-chip size="small" label :color="item.raw.color" variant="tonal">{{ item.title }}</v-chip></template>
+                </v-select>
+              </v-col>
+              <v-col cols="6" md="3" class="d-flex align-center">
+                <v-checkbox
+                  :model-value="rel.conventionFilleulSignee" label="Convention du/de la filleul·e signée"
+                  density="compact" hide-details
+                  @update:model-value="v => updateRelation(rel, { conventionFilleulSignee: !!v })"
+                />
+              </v-col>
+              <v-col cols="12" md="3" v-if="!rel.actif">
+                <v-select
+                  :model-value="rel.ruptureInitiative" :items="RUPTURE_INITIATIVE" label="La rupture vient…"
+                  variant="outlined" density="compact" hide-details clearable
+                  @update:model-value="v => updateRelation(rel, { ruptureInitiative: v || '' })"
+                />
+              </v-col>
+              <v-col cols="12" md="9" v-if="!rel.actif" class="d-flex align-center ga-1">
                 <v-select
                   :model-value="rel.raisonInactivite"
                   @update:model-value="v => updateRelation(rel, { raisonInactivite: v })"
@@ -293,13 +328,14 @@ import FileAttachments from '@/components/FileAttachments.vue'
 import CommentThread from '@/components/CommentThread.vue'
 import MarrainageQuestionnaireForm from '@/components/MarrainageQuestionnaireForm.vue'
 import PageSaveBar from '@/components/PageSaveBar.vue'
+import MisAJour from '@/components/MisAJour.vue'
 import { useUnsavedGuard, confirmDiscard } from '@/composables/useUnsavedGuard'
 import MarrainageQuestionManager from '@/components/MarrainageQuestionManager.vue'
 import InactivityReasonManager from '@/components/InactivityReasonManager.vue'
 import MarrainageQuestionService from '@/services/marrainageQuestionService.js'
 import MarrainageAnswerService from '@/services/marrainageAnswerService.js'
 import { apiFetch } from '@/services/api'
-import { MARRAINAGE_STATUTS_FICHE, statutsAffiches, statutInfo } from '@/utils/marrainageStatut'
+import { MARRAINAGE_STATUTS_FICHE, statutsAffiches, statutInfo, ANNONCE_AS, RUPTURE_INITIATIVE } from '@/utils/marrainageStatut'
 import MoisAnneeField from '@/components/MoisAnneeField.vue'
 import { debutDuMois, ageDepuis } from '@/utils/dates'
 import { useRegions, regionDeCommune } from '@/utils/regions'
@@ -329,6 +365,7 @@ const comments = ref([])
 // Une entrée par relation de marrainage/parrainage (une par participant·e lié·e),
 // avec ses propres dates et statut d'activité — indépendants du statut de la marraine elle-même.
 const relations = ref([])
+const formatDateCourte = (d) => d ? new Date(d).toLocaleDateString('fr-CH') : ''
 const hasActiveRelationNow = computed(() => relations.value.some(r => r.actif))
 
 // Commentaires de la fiche : généraux (portee vide) ou ne concernant que le parrain / la marraine.
@@ -396,7 +433,8 @@ const form = ref({
   suivi: '',
   extraitCasier: '',
   charteSignee: false,
-  relanceNotes: ''
+  relanceNotes: '',
+  dateRelance: null,
 })
 
 const participantOptions = computed(() =>
@@ -406,7 +444,11 @@ const participantOptions = computed(() =>
   }))
 )
 
+// « Mis à jour le … par … » (dernière action sur la fiche).
+const maj = ref({ le: null, par: null })
+
 function loadMarrainage(marrainage) {
+  maj.value = { le: marrainage.updatedAt, par: marrainage.updatedByName }
   form.value = {
     marrainageId: marrainage.marrainageId,
     prenom: marrainage.prenom,
@@ -435,7 +477,8 @@ function loadMarrainage(marrainage) {
     suivi: marrainage.suivi,
     extraitCasier: marrainage.extraitCasier,
     charteSignee: marrainage.charteSignee,
-    relanceNotes: marrainage.relanceNotes
+    relanceNotes: marrainage.relanceNotes,
+    dateRelance: marrainage.dateRelance ? marrainage.dateRelance.substring(0, 10) : null,
   }
   files.value = marrainage.files || []
   comments.value = (marrainage.comments || []).slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
@@ -457,6 +500,10 @@ function loadMarrainage(marrainage) {
     actif: pl.actif ?? true,
     legacy: !!pl.legacy,
     raisonInactivite: pl.raisonInactivite ?? null,
+    statutAnnonceAS: pl.statutAnnonceAS ?? null,
+    dateAnnonceAS: pl.dateAnnonceAS ?? null,
+    ruptureInitiative: pl.ruptureInitiative ?? null,
+    conventionFilleulSignee: !!pl.conventionFilleulSignee,
     commentaire: pl.commentaire || '',
     commentaireEnregistre: pl.commentaire || '',
   }))
@@ -464,12 +511,15 @@ function loadMarrainage(marrainage) {
 
 async function save() {
   saving.value = true
+  // Date de relance : seulement pour « À relancer » ; vide = null (une chaîne vide serait refusée).
+  if (form.value.statut !== 'a_relancer' || !form.value.dateRelance) form.value.dateRelance = null
   try {
     if (isNew.value) {
       const created = await store.dispatch('marrainage/createMarrainage', form.value)
       router.push({ name: 'Marrainage-Modifier', params: { id: created.marrainageId } })
     } else {
-      await store.dispatch('marrainage/editMarrainage', form.value)
+      const res = await store.dispatch('marrainage/editMarrainage', form.value)
+      if (res?.data?.updatedAt) maj.value = { le: res.data.updatedAt, par: res.data.updatedByName }
     }
   } finally {
     saving.value = false
@@ -587,8 +637,14 @@ async function updateRelation(rel, changes) {
     actif: rel.actif,
     raisonInactivite: rel.actif ? null : rel.raisonInactivite,
     commentaire: rel.commentaire ?? '',
+    statutAnnonceAS: rel.statutAnnonceAS ?? '',
+    ruptureInitiative: rel.actif ? '' : (rel.ruptureInitiative ?? ''),
+    conventionFilleulSignee: !!rel.conventionFilleulSignee,
   })
+  if ('statutAnnonceAS' in changes) rel.dateAnnonceAS = rel.statutAnnonceAS === 'annonce' ? (rel.dateAnnonceAS || new Date().toISOString()) : null
   rel.commentaireEnregistre = rel.commentaire ?? ''
+  // Un lien historique devient une vraie relation dès sa première modification (créée par l'API).
+  rel.legacy = false
 }
 
 // Switch « Actif » d'une relation : à l'arrêt, fin au mois en cours.

@@ -5,7 +5,7 @@
     </template>
   </v-tooltip>
 
-  <v-dialog v-model="dialog" max-width="520">
+  <v-dialog v-model="dialog" :max-width="longText ? 720 : 520" scrollable>
     <v-card rounded="lg">
       <v-card-title class="py-4">Historique{{ label ? ` — ${label}` : '' }}</v-card-title>
       <v-divider />
@@ -18,10 +18,18 @@
         </div>
         <div v-else>
           <div v-for="entry in entries" :key="entry.fieldChangeHistoryId" class="history-entry mb-3 pb-3">
-            <div class="text-caption text-grey">
-              {{ formatDate(entry.changedAt) }}<span v-if="entry.changedByName"> — par {{ entry.changedByName }}</span>
+            <div class="text-caption text-grey d-flex align-center">
+              {{ formatDate(entry.changedAt) }}<span v-if="entry.changedByName">&nbsp;— par {{ entry.changedByName }}</span>
+              <v-spacer />
+              <!-- Entrée saisie par erreur : supprimable (sauf historique des Inscriptions) -->
+              <v-btn
+                v-if="deletable" icon="mdi-delete-outline" size="x-small" variant="text" color="error"
+                title="Supprimer cette entrée (saisie par erreur)" :loading="deleting === entry.fieldChangeHistoryId"
+                @click="remove(entry)"
+              />
             </div>
-            <div class="text-body-2">
+            <div v-if="longText" class="text-body-2 version-text">{{ entry.newValue || '(vide)' }}</div>
+            <div v-else class="text-body-2">
               <span class="text-medium-emphasis">{{ entry.oldValue || '(vide)' }}</span>
               <v-icon size="14" class="mx-1">mdi-arrow-right</v-icon>
               <span class="font-weight-medium">{{ entry.newValue || '(vide)' }}</span>
@@ -49,7 +57,22 @@ const props = defineProps({
   entityId: { type: String, required: true },
   fieldName: { type: String, required: true },
   label: { type: String, default: '' },
+  // Les entrées saisies par erreur peuvent être supprimées partout, sauf dans les Inscriptions.
+  deletable: { type: Boolean, default: true },
+  // Affichage d'un texte long (notes) : version complète plutôt que « avant → après ».
+  longText: { type: Boolean, default: false },
 })
+const deleting = ref(null)
+async function remove(entry) {
+  if (!window.confirm('Supprimer définitivement cette entrée de l’historique ?')) return
+  deleting.value = entry.fieldChangeHistoryId
+  try {
+    const res = await apiFetch(`${API_BASE}/api/FieldChangeHistories/${entry.fieldChangeHistoryId}`, { method: 'DELETE' })
+    if (res?.ok) entries.value = entries.value.filter(e => e !== entry)
+  } finally {
+    deleting.value = null
+  }
+}
 
 const dialog = ref(false)
 const loading = ref(false)
@@ -78,5 +101,6 @@ async function open() {
 
 <style scoped>
 .history-entry { border-bottom: 1px solid #eee; }
+.version-text { white-space: pre-wrap; background: #FAFAFA; border-radius: 6px; padding: 6px 8px; }
 .history-entry:last-child { border-bottom: none; }
 </style>

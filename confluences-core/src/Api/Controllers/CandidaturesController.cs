@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authorization;
 using Confluences.Persistence;
+using Api.Utility;
 using Confluences.Domain.Entities;
 
 namespace Api.Controllers
@@ -63,13 +64,17 @@ namespace Api.Controllers
 
             var c = new Candidature { CreatedAt = DateTime.UtcNow };
             Apply(c, dto);
+            c.UpdatedByName = await SuiviModif.NomAsync(_context, User);
+            MarquerPasDePlace(c, dto.AsInformePasDePlace, c.UpdatedByName);
+            MarquerEvaluee(c, false);
             var erreurStatut = await EnregistrerStatut(c, null, dto, valider: true);
             if (erreurStatut != null) return BadRequest(erreurStatut);
             _context.Candidatures.Add(c);
             await SynchroniserContratMaori(c);
             await _context.SaveChangesAsync();
+            var inscription = await InscrireSiInscrite(c, null);
 
-            return Ok(new { c.CandidatureId });
+            return Ok(new { c.CandidatureId, inscription });
         }
 
         // PUT: api/Candidatures/5
@@ -83,12 +88,17 @@ namespace Api.Controllers
             if (c == null) return NotFound();
 
             var ancienStatut = c.Statut;
+            var etaitEvaluee = EvaluationComplete(c);
             Apply(c, dto);
+            c.UpdatedByName = await SuiviModif.NomAsync(_context, User);
+            MarquerPasDePlace(c, dto.AsInformePasDePlace, c.UpdatedByName);
+            MarquerEvaluee(c, etaitEvaluee);
             var erreurStatut = await EnregistrerStatut(c, ancienStatut, dto, valider: true);
             if (erreurStatut != null) return BadRequest(erreurStatut);
             await SynchroniserContratMaori(c);
             await _context.SaveChangesAsync();
-            return NoContent();
+            var inscription = await InscrireSiInscrite(c, ancienStatut);
+            return Ok(new { inscription, c.UpdatedAt, c.UpdatedByName });
         }
 
         // POST: api/Candidatures/import
@@ -106,6 +116,7 @@ namespace Api.Controllers
 
             var authorId = User.FindFirstValue(ClaimTypes.NameIdentifier);
             var now = DateTime.UtcNow;
+            var auteurNom = await SuiviModif.NomAsync(_context, User);
             var assistants = await _context.AssistantsSociaux.ToListAsync();
             int created = 0, updated = 0, asCreated = 0;
 
@@ -155,6 +166,7 @@ namespace Api.Controllers
                 }
                 await SynchroniserContratMaori(c);
                 c.UpdatedAt = now;
+                c.UpdatedByName = auteurNom;
                 await _context.SaveChangesAsync();
 
                 var remarque = row.RemarqueAS?.Trim();
@@ -173,6 +185,41 @@ namespace Api.Controllers
         }
 
         // Règles communes à la création et à la modification.
+        // « AS informé-e – Pas de place » : la date et l'auteur·e sont posés automatiquement à la
+        // première saisie et conservés tant que la case reste cochée.
+        private static void MarquerPasDePlace(Candidature c, bool informe, string? auteur)
+        {
+            if (!informe) { c.AsInformePasDePlaceLe = null; c.AsInformePasDePlacePar = null; return; }
+            if (c.AsInformePasDePlaceLe != null) return;
+            c.AsInformePasDePlaceLe = DateTime.UtcNow;
+            c.AsInformePasDePlacePar = auteur;
+        }
+
+        // Statut « Évalué·e » : posé automatiquement quand une évaluation complète (date + texte)
+        // est enregistrée pour une candidature encore « À évaluer » (ou sans statut).
+        public const string StatutEvalue = "Évalué·e";
+        private static bool EvaluationComplete(Candidature c) =>
+            c.DateEvaluation.HasValue && !string.IsNullOrWhiteSpace(c.EvaluationNiveau);
+        private static void MarquerEvaluee(Candidature c, bool etaitEvaluee)
+        {
+            if (!etaitEvaluee && EvaluationComplete(c) && (string.IsNullOrWhiteSpace(c.Statut) || c.Statut == "À évaluer"))
+                c.Statut = StatutEvalue;
+        }
+
+        // Statut passé à « Inscrit-e » (demande de décembre 2026) : la personne est inscrite
+        // automatiquement dans le groupe correspondant de la session visée (la première), et
+        // apparaît sur sa fiche de présence. Renvoie un message à afficher (fait ou impossible).
+        private async Task<object?> InscrireSiInscrite(Candidature c, string? ancienStatut)
+        {
+            // Déjà « Inscrit-e » : on ne réessaie que si la première tentative a échoué (aucune fiche
+            // liée) — jamais pour une ancienne candidature, qui réinscrirait dans une session passée.
+            if (c.Statut != InscriptionCore.StatutInscrit) return null;
+            if (ancienStatut == InscriptionCore.StatutInscrit && !string.IsNullOrEmpty(c.ParticipantId)) return null;
+            var core = new InscriptionCore(_context, User.FindFirstValue(ClaimTypes.NameIdentifier));
+            var (ok, message) = await core.InscrireCandidature(c, ancienStatut != InscriptionCore.StatutInscrit ? ancienStatut : null);
+            return new { ok, message };
+        }
+
         private static string? Valider(CandidatureDto dto)
         {
             if (string.IsNullOrWhiteSpace(dto.Nom)) return "Le nom est requis.";
@@ -186,9 +233,9 @@ namespace Api.Controllers
             return null;
         }
 
-        // Date et auteur·e de chaque changement de statut. Pour « AS à contacter » et « Attente
-        // du retour AS », le motif (et selon lui un commentaire) est obligatoire ; un nouveau motif
-        // peut aussi être saisi sans changer de statut (nouveau contact avec l'AS).
+        // Date et auteur·e de chaque changement de statut (toujours enregistrés). Pour « AS à
+        // contacter » seulement, le motif (et selon lui un commentaire) est obligatoire ; un nouveau
+        // motif peut aussi être saisi sans changer de statut (nouveau contact avec l'AS).
         // Renvoie un message d'erreur, ou null.
         private async Task<string?> EnregistrerStatut(Candidature c, string? ancienStatut, CandidatureDto dto, bool valider)
         {
@@ -243,6 +290,14 @@ namespace Api.Controllers
             .Where(h => h.Statut == c.Statut)
             .OrderByDescending(h => h.ChangedAt)
             .FirstOrDefault();
+
+        // Motif affiché : pour « AS à contacter » et « Attente du retour AS », le dernier motif saisi
+        // sous « AS à contacter » (conservé tel quel pendant l'attente du retour) ; sinon la
+        // dernière saisie du statut actuel.
+        private static CandidatureStatutChange? DernierMotif(Candidature c) =>
+            MotifsContactAS.StatutsSuiviAS.Contains(c.Statut)
+                ? c.StatutChanges?.Where(h => h.Motif != null).OrderByDescending(h => h.ChangedAt).FirstOrDefault()
+                : DernierChangement(c);
 
         // Sessions visées envoyées : la liste, ou à défaut l'ancien couple année + numéro.
         private static List<string> SessionsDuDto(CandidatureDto dto)
@@ -356,17 +411,12 @@ namespace Api.Controllers
             return Ok(CommentDto(comment));
         }
 
-        // DELETE: api/Candidatures/comments/12 — seulement par son auteur·e (comme les marrainages).
+        // DELETE: api/Candidatures/comments/12 — refusé : l'historique des Inscriptions est conservé.
         [HttpDelete("comments/{commentId}")]
-        public async Task<IActionResult> DeleteComment(int commentId)
+        public IActionResult DeleteComment(int commentId)
         {
-            var comment = await _context.CandidatureComments.FindAsync(commentId);
-            if (comment == null) return NotFound();
-            if (comment.AuthorId != User.FindFirstValue(ClaimTypes.NameIdentifier)) return Forbid();
-
-            _context.CandidatureComments.Remove(comment);
-            await _context.SaveChangesAsync();
-            return NoContent();
+            // Historique des Inscriptions : conservé, aucune remarque ne peut être supprimée.
+            return BadRequest("L'historique des inscriptions est conservé : les remarques ne peuvent pas être supprimées.");
         }
 
         // Auteur·e réduit·e à son nom (pas l'entité ApplicationUser complète dans le JSON).
@@ -417,9 +467,16 @@ namespace Api.Controllers
             c.EvaluationNiveau,
             remarquesPedagogiques = includeInternal ? c.RemarquesPedagogiques : null,
             c.RemarquesGenerales,
+            c.RemarquesAdministratives,
+            asInformePasDePlace = c.AsInformePasDePlaceLe != null,
+            c.AsInformePasDePlaceLe,
+            c.AsInformePasDePlacePar,
             c.InscriptionConfirmee,
             c.ContratMaori,
             c.TransmissionAS,
+            c.EquipementInformatique,
+            c.ContratRemis,
+            c.ContratSigne,
             c.ParticipantId,
             participantNom = c.Participant == null ? null : $"{c.Participant.Firstname} {c.Participant.LastName}",
             // Date (et auteur·e) de la saisie du statut actuel : pour « Attente du retour AS »,
@@ -427,8 +484,8 @@ namespace Api.Controllers
             // dont le statut date d'avant l'historique des statuts.
             statutDepuis = DernierChangement(c)?.ChangedAt,
             statutPar = NomAuteur(DernierChangement(c)?.ChangedByUser),
-            motifStatut = DernierChangement(c)?.Motif,
-            commentaireStatut = DernierChangement(c)?.Commentaire,
+            motifStatut = DernierMotif(c)?.Motif,
+            commentaireStatut = DernierMotif(c)?.Commentaire,
             historiqueStatuts = !includeInternal ? null : c.StatutChanges?
                 .OrderByDescending(h => h.ChangedAt)
                 .Select(h => new
@@ -443,6 +500,7 @@ namespace Api.Controllers
                 }),
             c.CreatedAt,
             c.UpdatedAt,
+            c.UpdatedByName,
         };
 
         private static object? LastComment(Candidature c, string kind) => c.Comments?
@@ -473,9 +531,13 @@ namespace Api.Controllers
             c.EvaluationNiveau = dto.EvaluationNiveau;
             c.RemarquesPedagogiques = dto.RemarquesPedagogiques;
             c.RemarquesGenerales = dto.RemarquesGenerales;
+            c.RemarquesAdministratives = string.IsNullOrWhiteSpace(dto.RemarquesAdministratives) ? null : dto.RemarquesAdministratives.Trim();
             c.InscriptionConfirmee = dto.InscriptionConfirmee;
             c.ContratMaori = dto.ContratMaori;
             c.TransmissionAS = dto.TransmissionAS;
+            c.EquipementInformatique = string.IsNullOrWhiteSpace(dto.EquipementInformatique) ? null : dto.EquipementInformatique.Trim();
+            c.ContratRemis = dto.ContratRemis;
+            c.ContratSigne = dto.ContratSigne;
             c.ParticipantId = string.IsNullOrEmpty(dto.ParticipantId) ? null : dto.ParticipantId;
             c.UpdatedAt = DateTime.UtcNow;
         }
@@ -505,6 +567,11 @@ namespace Api.Controllers
         public string? EvaluationNiveau { get; set; }
         public string? RemarquesPedagogiques { get; set; }
         public string? RemarquesGenerales { get; set; }
+        public string? RemarquesAdministratives { get; set; }
+        public bool AsInformePasDePlace { get; set; }
+        public string? EquipementInformatique { get; set; }
+        public bool ContratRemis { get; set; }
+        public bool ContratSigne { get; set; }
         public bool InscriptionConfirmee { get; set; }
         public bool ContratMaori { get; set; }
         public string? TransmissionAS { get; set; }

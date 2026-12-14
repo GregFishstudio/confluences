@@ -17,6 +17,8 @@ using System;
 using Confluences.Domain.Entities;
 using Syncfusion.XlsIO;
 using System.IO;
+using System.Security.Claims;
+using Api.Utility;
 
 namespace Api.Controllers
 {
@@ -145,49 +147,215 @@ namespace Api.Controllers
             return stage;
         }
 
-        // PUT: api/Stages/5
-        // To protect from overposting attacks, enable the specific properties you want to bind to, for
-        // more details, see https://go.microsoft.com/fwlink/?linkid=2123754.
-        [HttpPut("{id}")]
-        public async Task<IActionResult> PutStage(int id, Stage stage)
-        {
-            if (id != stage.StageId)
-            {
-                return BadRequest();
-            }
+        // PUT: api/Stages/5
+        // Seuls les champs de l'expérience sont repris (pas le graphe d'objets envoyé par l'écran,
+        // fichiers compris). Les versions successives de « Notes et suivi » sont conservées dans
+        // l'historique des champs (FieldChangeHistory), datées et signées.
+        [HttpPut("{id}")]
+        public async Task<IActionResult> PutStage(int id, Stage stage)
+        {
+            if (id != stage.StageId) return BadRequest();
+            var s = await _context.Stages.FindAsync(id);
+            if (s == null) return NotFound();
 
-            _context.Entry(stage).State = EntityState.Modified;
+            var auteur = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            void Historiser(string champ, string? avant, string? apres)
+            {
+                if ((avant ?? "").Trim() == (apres ?? "").Trim()) return;
+                _context.FieldChangeHistories.Add(new FieldChangeHistory
+                {
+                    EntityType = "Stage", EntityId = id.ToString(), FieldName = champ,
+                    OldValue = avant, NewValue = apres, ChangedByUserId = auteur, ChangedAt = DateTime.UtcNow,
+                });
+            }
+            Historiser(nameof(Stage.Remarque), s.Remarque, stage.Remarque);
+            Historiser(nameof(Stage.Bilan), s.Bilan, stage.Bilan);
+            Historiser(nameof(Stage.ActionSuivi), s.ActionSuivi, stage.ActionSuivi);
 
-            try
-            {
-                await _context.SaveChangesAsync();
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                if (!StageExists(id))
-                {
-                    return NotFound();
-                }
-                else
-                {
-                    throw;
-                }
-            }
+            CopierChamps(stage, s);
+            s.UpdatedAt = DateTime.UtcNow;
+            s.UpdatedByName = await SuiviModif.NomAsync(_context, User);
+            await _context.SaveChangesAsync();
+            // Pour l'affichage « Mis à jour le … par … » sans recharger la fiche.
+            return Ok(new { s.UpdatedAt, s.UpdatedByName });
+        }
 
-            return NoContent();
-        }
+        private static void CopierChamps(Stage src, Stage dst)
+        {
+            dst.Nom = string.IsNullOrWhiteSpace(src.Nom) ? null : src.Nom.Trim();
+            dst.Debut = src.Debut;
+            dst.Fin = src.Fin;
+            dst.Bilan = src.Bilan;
+            dst.ActionSuivi = src.ActionSuivi;
+            dst.Remarque = src.Remarque;
+            dst.Rapport = src.Rapport;
+            dst.Attestation = src.Attestation;
+            dst.Repas = src.Repas;
+            dst.Trajets = src.Trajets;
+            dst.HasContract = src.HasContract;
+            dst.DefraiementRequis = src.DefraiementRequis;
+            dst.DefraiementPrecisions = src.DefraiementPrecisions;
+            dst.AttestationRecue = src.AttestationRecue;
+            dst.RapportRecu = src.RapportRecu;
+            dst.StagiaireId = src.StagiaireId;
+            dst.EntrepriseId = src.EntrepriseId;
+            dst.CreateurId = src.CreateurId;
+            dst.TypeMetierId = src.TypeMetierId;
+            dst.TypeStageId = src.TypeStageId;
+            dst.TypeIntershipActivityId = src.TypeIntershipActivityId;
+            dst.HoraireMatin = src.HoraireMatin;
+            dst.HoraireApresMidi = src.HoraireApresMidi;
+            dst.HoraireSamedi = src.HoraireSamedi;
+            dst.TypeAnnonceId = src.TypeAnnonceId;
+            dst.SessionId = src.SessionId;
+            dst.SessionsKeys = (src.SessionsKeys ?? new List<string>())
+                .Where(k => !string.IsNullOrWhiteSpace(k)).Distinct().OrderBy(k => k).ToList();
+        }
 
-        // POST: api/Stages
-        // To protect from overposting attacks, enable the specific properties you want to bind to, for
-        // more details, see https://go.microsoft.com/fwlink/?linkid=2123754.
-        [HttpPost]
-        public async Task<ActionResult<Stage>> PostStage(Stage stage)
-        {
-            _context.Stages.Add(stage);
-            await _context.SaveChangesAsync();
+        // POST: api/Stages
+        // Évite les doublons (double clic sur « Sauvegarder », nouvel essai après une erreur
+        // réseau…) : une expérience identique (même personne, entreprise, métier, activité et date
+        // de début) déjà enregistrée est renvoyée au lieu d'en créer une seconde.
+        [HttpPost]
+        public async Task<ActionResult<Stage>> PostStage(Stage stage)
+        {
+            var existante = await _context.Stages.AsNoTracking().FirstOrDefaultAsync(x =>
+                x.StagiaireId == stage.StagiaireId && x.EntrepriseId == stage.EntrepriseId &&
+                x.TypeMetierId == stage.TypeMetierId && x.TypeIntershipActivityId == stage.TypeIntershipActivityId &&
+                x.Debut.Date == stage.Debut.Date);
+            if (existante != null) return Ok(existante);
 
-            return CreatedAtAction("GetStage", new { id = stage.StageId }, stage);
-        }
+            var s = new Stage();
+            CopierChamps(stage, s);
+            s.UpdatedAt = DateTime.UtcNow;
+            s.UpdatedByName = await SuiviModif.NomAsync(_context, User);
+            _context.Stages.Add(s);
+            await _context.SaveChangesAsync();
+            return CreatedAtAction("GetStage", new { id = s.StageId }, s);
+        }
+
+        // GET: api/Stages/suivi
+        // Liste « Expériences professionnelles » : passées, en cours et à venir, avec statut
+        // d'annonce, AS de la personne et pièces manquantes (contrat dès l'enregistrement ;
+        // attestation / rapport demandés une fois l'expérience terminée).
+        [HttpGet("suivi")]
+        public async Task<IActionResult> GetSuivi()
+        {
+            var stages = await _context.Stages.AsNoTracking()
+                .Include(s => s.TypeMetier).Include(s => s.TypeIntershipActivity).Include(s => s.Entreprise)
+                .Include(s => s.Stagiaire).Include(s => s.TypeAnnonce).Include(s => s.TypeStage)
+                .Include(s => s.Session)
+                .ToListAsync();
+            var fichiers = (await _context.StageFiles.AsNoTracking()
+                    .Select(f => new { f.StageId, f.Categorie, f.FileName })
+                    .ToListAsync())
+                .GroupBy(f => f.StageId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+            var assistants = (await _context.AssistantsSociaux.AsNoTracking().ToListAsync())
+                .Where(a => !string.IsNullOrWhiteSpace(a.Email))
+                .GroupBy(a => a.Email.Trim().ToLower())
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var today = DateTime.Today;
+            var result = stages.Select(s =>
+            {
+                var f = fichiers.GetValueOrDefault(s.StageId) ?? new();
+                bool A(string cat) => f.Any(x => string.Equals(x.Categorie, cat, StringComparison.OrdinalIgnoreCase));
+                var terminee = s.Fin.HasValue && s.Fin.Value.Date < today;
+                var manquantes = new List<string>();
+                if (!A("Contrat") && s.HasContract != true) manquantes.Add("Contrat signé");
+                if (terminee && s.Attestation == true && !A("Attestation") && !s.AttestationRecue) manquantes.Add("Attestation");
+                if (terminee && s.Rapport == true && !A("Rapport") && !s.RapportRecu) manquantes.Add("Rapport");
+                var asEmail = s.Stagiaire?.AssistantSocialEmail;
+                var asInfo = string.IsNullOrWhiteSpace(asEmail) ? null : assistants.GetValueOrDefault(asEmail.Trim().ToLower());
+                return new
+                {
+                    stageId = s.StageId,
+                    nom = s.Nom,
+                    activite = s.TypeIntershipActivity?.Nom,
+                    metier = s.TypeMetier?.Libelle,
+                    entreprise = s.Entreprise?.Nom,
+                    entrepriseId = s.EntrepriseId,
+                    stagiaireId = s.StagiaireId,
+                    participant = s.Stagiaire == null ? null : $"{s.Stagiaire.Firstname} {s.Stagiaire.LastName}".Trim(),
+                    assistantSocialEmail = asEmail,
+                    assistantSocialNom = asInfo == null ? null : $"{asInfo.Prenom} {asInfo.Nom}".Trim(),
+                    debut = s.Debut,
+                    fin = s.Fin,
+                    temporalite = s.Debut.Date > today ? "a_venir" : terminee ? "passee" : "en_cours",
+                    sessionsKeys = s.SessionsKeys,
+                    session = s.Session?.Description,
+                    typeAnnonceId = s.TypeAnnonceId,
+                    annonce = s.TypeAnnonce?.Libelle,
+                    tauxOccupation = s.TypeStage?.Nom,
+                    defraiementRequis = s.DefraiementRequis,
+                    piecesManquantes = manquantes,
+                    nbFichiers = f.Count,
+                };
+            }).OrderByDescending(x => x.debut).ToList();
+            return Ok(result);
+        }
+
+        // POST: api/Stages/12/fusionner/15
+        // Fusionne deux fiches en double sans rien perdre : la fiche gardée (id) complète ses champs
+        // vides avec ceux de l'autre, les textes différents sont mis bout à bout, les fichiers et
+        // l'historique sont rattachés à la fiche gardée, puis l'autre fiche est supprimée.
+        [HttpPost("{id}/fusionner/{autreId}")]
+        public async Task<IActionResult> Fusionner(int id, int autreId)
+        {
+            if (id == autreId) return BadRequest("Choisissez deux fiches différentes.");
+            var garde = await _context.Stages.FindAsync(id);
+            var autre = await _context.Stages.FindAsync(autreId);
+            if (garde == null || autre == null) return NotFound();
+            if (garde.StagiaireId != autre.StagiaireId) return BadRequest("Les deux expériences ne concernent pas la même personne.");
+
+            static string? Texte(string? a, string? b)
+            {
+                if (string.IsNullOrWhiteSpace(b) || (a ?? "").Contains(b.Trim())) return a;
+                if (string.IsNullOrWhiteSpace(a) || b.Contains(a.Trim())) return b;
+                return $"{a.Trim()}\n\n— (fiche fusionnée) —\n{b.Trim()}";
+            }
+            garde.Nom ??= autre.Nom;
+            if (autre.Debut < garde.Debut) garde.Debut = autre.Debut;
+            if (!garde.Fin.HasValue || (autre.Fin.HasValue && autre.Fin > garde.Fin)) garde.Fin = autre.Fin ?? garde.Fin;
+            garde.Bilan = Texte(garde.Bilan, autre.Bilan);
+            garde.ActionSuivi = Texte(garde.ActionSuivi, autre.ActionSuivi);
+            garde.Remarque = Texte(garde.Remarque, autre.Remarque);
+            garde.Rapport = garde.Rapport == true || autre.Rapport == true;
+            garde.Attestation = garde.Attestation == true || autre.Attestation == true;
+            garde.Repas = garde.Repas == true || autre.Repas == true;
+            garde.Trajets = garde.Trajets == true || autre.Trajets == true;
+            garde.HasContract = garde.HasContract == true || autre.HasContract == true;
+            garde.DefraiementRequis |= autre.DefraiementRequis;
+            garde.DefraiementPrecisions = Texte(garde.DefraiementPrecisions, autre.DefraiementPrecisions);
+            garde.AttestationRecue |= autre.AttestationRecue;
+            garde.RapportRecu |= autre.RapportRecu;
+            garde.EntrepriseId ??= autre.EntrepriseId;
+            garde.TypeStageId ??= autre.TypeStageId;
+            garde.TypeAnnonceId ??= autre.TypeAnnonceId;
+            garde.SessionId ??= autre.SessionId;
+            garde.CreateurId ??= autre.CreateurId;
+            garde.HoraireMatin ??= autre.HoraireMatin;
+            garde.HoraireApresMidi ??= autre.HoraireApresMidi;
+            garde.HoraireSamedi ??= autre.HoraireSamedi;
+            garde.SessionsKeys = garde.SessionsKeys.Concat(autre.SessionsKeys).Distinct().OrderBy(k => k).ToList();
+
+            await _context.StageFiles.Where(f => f.StageId == autreId).ForEachAsync(f => f.StageId = id);
+            var autreKey = autreId.ToString();
+            await _context.FieldChangeHistories.Where(h => h.EntityType == "Stage" && h.EntityId == autreKey)
+                .ForEachAsync(h => h.EntityId = id.ToString());
+            _context.FieldChangeHistories.Add(new FieldChangeHistory
+            {
+                EntityType = "Stage", EntityId = id.ToString(), FieldName = "Fusion",
+                OldValue = $"Fiche n° {autreId}", NewValue = $"fusionnée dans la fiche n° {id}",
+                ChangedByUserId = User.FindFirstValue(ClaimTypes.NameIdentifier), ChangedAt = DateTime.UtcNow,
+            });
+            garde.UpdatedAt = DateTime.UtcNow;
+            garde.UpdatedByName = await SuiviModif.NomAsync(_context, User);
+            _context.Stages.Remove(autre);
+            await _context.SaveChangesAsync();
+            return Ok(new { stageId = id });
+        }
 
         // GET: api/Stages/ByStagiaire/{stagiaireId}
         [HttpGet("ByStagiaire/{stagiaireId}")]
@@ -245,7 +413,7 @@ public async Task<IActionResult> GetStagesByStagiaire(string stagiaireId)
             // Apply filters using ToList() on the materialized collection
             if (filter.nom != null)
             {
-                stages = stages.Where(e => e.Nom.ToUpper().Contains(filter.nom.ToUpper())).ToList();
+                stages = stages.Where(e => (e.Nom ?? "").ToUpper().Contains(filter.nom.ToUpper())).ToList();
             }
 
             if (filter.typeIntershipActivityId != null)

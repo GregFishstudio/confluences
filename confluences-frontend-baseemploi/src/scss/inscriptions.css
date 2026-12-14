@@ -120,3 +120,40 @@
 @media (prefers-reduced-motion: reduce) {
   .insc-table tbody tr.clickable td { transition: none; }
 }
+
+/* ─── Participant·e·s d'une session : deux étapes bien séparées ───
+   1. « À inscrire » (encadré orangé : il reste une action à faire)
+   2. « Inscrit·e·s » (ce qui est réellement dans la fiche de présence) */
+.insc-step { padding: 14px 0 4px; }
+.insc-step + .insc-step { margin-top: 8px; border-top: 1px dashed var(--insc-line); }
+.insc-step--todo {
+  margin: 12px 0 4px; padding: 14px 14px 6px;
+  background: #fff8f1; border: 1px solid #ffd8b5; border-left: 5px solid var(--st-candidat); border-radius: 12px;
+}
+.insc-step-head { display: flex; align-items: flex-start; gap: 12px; }
+.insc-step-num {
+  flex: 0 0 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 800; font-size: 0.9rem; color: #fff; background: var(--st-candidat);
+}
+.insc-step-num.done { background: var(--st-renouvele); }
+.insc-step-title { font-weight: 800; font-size: 1rem; color: var(--insc-ink); }
+.insc-step-help { font-size: 0.82rem; color: #45526a; margin-top: 2px; max-width: 900px; }
+.insc-step-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 2px; }
+.insc-step-empty { padding: 16px 4px; font-size: 0.85rem; color: var(--insc-muted); }
+
+.insc-col-check { width: 44px; padding-left: 6px !important; padding-right: 0 !important; }
+.insc-table tbody tr.is-selected td { background: #e8f1fd; }
+.insc-table tbody tr.is-new td { animation: insc-flash 2.5s ease-out; }
+@keyframes insc-flash { from { background: #e3f6e5; } to { background: #fff; } }
+
+/* Points à vérifier avant inscription */
+.insc-check { display: flex; align-items: flex-start; gap: 4px; font-size: 0.78rem; line-height: 1.3; margin-bottom: 3px; }
+.insc-check .v-icon { margin-top: 1px; }
+.insc-check.ok { color: #2e7d32; font-weight: 700; }
+.insc-check.attention { color: #b45309; font-weight: 600; }
+.insc-check.bloquant { color: #c62828; font-weight: 700; }
+.insc-check.info { color: var(--insc-muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .insc-table tbody tr.is-new td { animation: none; }
+}

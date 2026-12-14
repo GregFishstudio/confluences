@@ -2,7 +2,7 @@
   <v-container>
     <v-row>
       <v-col>
-        <h1>Occurence ARE</h1>
+        <h1>Occurrence ARE</h1>
       </v-col>
     </v-row>
     

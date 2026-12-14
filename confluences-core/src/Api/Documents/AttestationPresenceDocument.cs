@@ -18,9 +18,9 @@ namespace Api.Documents
         public int      SessionTargetDays { get; set; } = 20;
         public string   SessionName       { get; set; } = "";
         public DateTime SessionStartDate  { get; set; } = DateTime.MinValue;
-        // Date de fin globale de la session (ex: 18 juin) — utilisée pour la signature
+        // Date de fin globale de la session (ex: 18 juin) — affichée sur la ligne « Mesure »
         public DateTime SessionEndDate    { get; set; } = DateTime.MinValue;
-        // Périodes de 4 semaines depuis le début de la session, jusqu'à celle de l'attestation
+        // Périodes de 4 semaines depuis le début de la session, jusqu'à celle du relevé
         // (la dernière) : relevé principal + suivi cumulatif.
         public List<PeriodeReleve> Periodes { get; set; } = new();
     }
@@ -28,11 +28,23 @@ namespace Api.Documents
     public class PeriodeReleve
     {
         public string   Label      { get; set; } = "";   // "Semaines 5 à 8"
+        public int      FirstWeek  { get; set; } = 1;    // numéro de la 1re semaine dans la session
         public DateTime Start      { get; set; }
         public DateTime End        { get; set; }
         public int      TargetDays { get; set; }         // jours programmés de la période (20, 10, 12…)
     }
 
+    /// <summary>
+    /// Relevé de présence d'une période (1/3, 2/3 ou 3/3) d'une session.
+    ///
+    /// Libellés et couleurs harmonisés (demande de novembre 2026) : les mêmes cinq situations,
+    /// avec les mêmes termes et les mêmes couleurs, dans les indicateurs, le graphique circulaire
+    /// et le calendrier journalier.
+    ///
+    /// Relevé final (3/3, joint au bilan — demande de décembre 2026) : indicateurs, taux, détail
+    /// journalier et séries d'absences portent sur toute la session, avec le nombre total de
+    /// jours de cours et sans graphique circulaire.
+    /// </summary>
     public class AttestationPresenceDocument : IDocument
     {
         private readonly DateTime   _startDate;
@@ -42,27 +54,34 @@ namespace Api.Documents
         private readonly byte[]     _logo;
         private readonly SessionContext _session;
 
-        private readonly CultureInfo _frenchCulture = new CultureInfo("fr-FR");
+        private static readonly CultureInfo Fr = new CultureInfo("fr-FR");
 
         private static readonly Color PrimaryColor = Color.FromHex("#1A2E44");
         private static readonly Color AccentColor  = Color.FromHex("#2CA6A4");
         private static readonly Color MediumGrey   = Color.FromHex("#6B7280");
+        private static readonly Color NeutralBg    = Color.FromHex("#F3F4F6");
 
-        private static readonly Color ColPresent  = Color.FromHex("#2CA6A4");
-        private static readonly Color ColAbsent   = Color.FromHex("#E07050");
-        private static readonly Color ColExcuse   = Color.FromHex("#B5C5D5");
-        private static readonly Color ColRetard   = Color.FromHex("#6BAED6");
-        private static readonly Color ColVacances = Color.FromHex("#95A5A6");
-        private static readonly Color ColFerie    = Color.FromHex("#BDC3C7");
-        private static readonly Color ColVisite   = Color.FromHex("#CE93D8");
-        private static readonly Color ColConge    = Color.FromHex("#8FA98F");
+        // ── Catégories : un seul endroit pour les termes et les couleurs ─────────
+        private sealed record Categorie(string Key, string Singulier, string Pluriel, string Strong, string Light, string Text);
 
-        private static readonly SKColor SkPresent = SKColor.Parse("#2CA6A4");
-        private static readonly SKColor SkAbsent  = SKColor.Parse("#E07050");
-        private static readonly SKColor SkExcuse  = SKColor.Parse("#B5C5D5");
-        private static readonly SKColor SkRetard  = SKColor.Parse("#6BAED6");
-        private static readonly SKColor SkVisite  = SKColor.Parse("#CE93D8");
-        private static readonly SKColor SkConge   = SKColor.Parse("#8FA98F");
+        private static readonly Categorie CatPresence = new("p", "Présence",               "Présences",               "#2CA6A4", "#E3F4F3", "#1F7F7D");
+        private static readonly Categorie CatAbsNJ    = new("a", "Absence non justifiée",  "Absences non justifiées", "#E07050", "#FBE4DD", "#B8472B");
+        private static readonly Categorie CatAbsJ     = new("e", "Absence justifiée",      "Absences justifiées",     "#E8B04B", "#FDF2DC", "#A6731A");
+        // Présence partielle : bleu soutenu, bien distinct du turquoise des présences (relevé journalier).
+        private static readonly Categorie CatPartiel  = new("r", "Présence partielle",     "Présences partielles",    "#3F51B5", "#D9DDF5", "#283593");
+        private static readonly Categorie CatConge    = new("c", "Congé autorisé",         "Congés autorisés",        "#8FA98F", "#ECF1EC", "#4E6E4E");
+        private static readonly Categorie CatVisite   = new("v", "Visite à domicile",      "Visites à domicile",      "#CE93D8", "#F5E8F7", "#7B1FA2");
+
+        // Total des jours de cours (relevé final) : pas un statut, seulement un indicateur.
+        private static readonly Categorie CatTotal    = new("t", "Jour de cours au total", "Jours de cours au total", "#1A2E44", "#E5E9EE", "#1A2E44");
+
+        // Séries d'absences : statuts comptés comme jour d'absence. À valider avec Confluences
+        // (cf. demande : « définir la prise en compte des absences justifiées et des présences
+        // partielles ») — par défaut, absences justifiées et non justifiées comptent ; une
+        // présence partielle interrompt la série ; fériés, vacances et jours sans cours sont
+        // ignorés (ils ne comptent pas et n'interrompent pas la série).
+        private static readonly HashSet<string> StatutsSerie = new() { "a", "e" };
+        private const int SerieMin = 3;
 
         private readonly TextStyle _baseStyle;
 
@@ -87,12 +106,21 @@ namespace Api.Documents
             _logo = logo ?? Array.Empty<byte>();
 
             _baseStyle = TextStyle.Default
-                .FontFamily("Arial").FontSize(11).FontColor(PrimaryColor);
+                .FontFamily("Arial").FontSize(10).FontColor(PrimaryColor);
         }
+
+        private bool IsTelecours => _session.SessionType?.ToLower().Contains("tele") == true;
+
+        private List<PeriodeReleve> Periodes => _session.Periodes?.Count > 0
+            ? _session.Periodes
+            : new List<PeriodeReleve> { new PeriodeReleve { Label = "Période", Start = _startDate, End = _endDate, TargetDays = _session.SessionTargetDays } };
+
+        // Dernière période de la session : le relevé couvre alors toute la session.
+        private bool EstFinal => Periodes.Count >= 3;
 
         public DocumentMetadata GetMetadata() => new DocumentMetadata
         {
-            Title  = $"Attestation de présence - {_stagiaire.LastName} {_stagiaire.Firstname}",
+            Title  = $"Relevé de présence - {_stagiaire.LastName?.Trim()} {_stagiaire.Firstname?.Trim()}",
             Author = "Association Confluences"
         };
 
@@ -100,7 +128,7 @@ namespace Api.Documents
         {
             document.Page(page =>
             {
-                page.Margin(40);
+                page.Margin(32);
                 page.DefaultTextStyle(_baseStyle);
                 page.Size(PageSizes.A4);
 
@@ -110,34 +138,29 @@ namespace Api.Documents
             });
         }
 
-        // ── En-tête : logo + adresse à gauche / titre à droite ────────────────
+        // ── En-tête : logo à gauche / titre + numéro de période à droite ─────────
+        // (l'adresse postale de l'association n'apparaît plus)
         private void RenderHeader(IContainer container)
         {
-            container.PaddingBottom(18)
+            int numPeriode = Math.Max(1, Math.Min(3, Periodes.Count));
+            container.PaddingBottom(10)
                 .Border(1).BorderColor(Colors.Grey.Lighten2)
-                .Padding(14).Row(row =>
+                .PaddingVertical(8).PaddingHorizontal(12).Row(row =>
                 {
-                    // Gauche : logo + adresse
-                    row.RelativeItem().Column(col =>
+                    row.RelativeItem().AlignMiddle().Element(c =>
                     {
                         if (_logo.Length > 0)
-                            col.Item().Height(44).Image(_logo).FitArea();
+                            c.Height(38).AlignLeft().Image(_logo).FitHeight();
                         else
-                            col.Item().Text("Confluences").FontSize(15).Bold().FontColor(AccentColor);
-
-                        col.Item().PaddingTop(5)
-                            .Text("Association Confluences").FontSize(9.5f).SemiBold().FontColor(PrimaryColor);
-                        col.Item().Text("Chemin de Renens 52e · Lausanne").FontSize(9).FontColor(MediumGrey);
-                        col.Item().Text("www.confluences.ch").FontSize(9).FontColor(MediumGrey);
+                            c.Text("Confluences").FontSize(15).Bold().FontColor(AccentColor);
                     });
 
-                    // Droite : ATTESTATION DE PRÉSENCE
                     row.RelativeItem().AlignRight().AlignMiddle().Column(col =>
                     {
                         col.Item().AlignRight()
-                            .Text("ATTESTATION").FontSize(24).Bold().FontColor(PrimaryColor);
+                            .Text("RELEVÉ DE PRÉSENCE").FontSize(18).Bold().FontColor(PrimaryColor);
                         col.Item().AlignRight()
-                            .Text("DE PRÉSENCE").FontSize(24).Bold().FontColor(PrimaryColor);
+                            .Text(EstFinal ? "Relevé final · session complète" : $"Période {numPeriode} / 3").FontSize(11).SemiBold().FontColor(AccentColor);
                     });
                 });
         }
@@ -145,16 +168,12 @@ namespace Api.Documents
         // ── Pied de page ──────────────────────────────────────────────────────
         private void RenderFooter(IContainer container)
         {
-            // Signature = fin de la partie en cours (ex: 24 mai pour P2), telle que saisie dans le calendrier
             container.Column(col =>
             {
                 col.Item().LineHorizontal(0.5f).LineColor(Colors.Grey.Lighten2);
-                col.Item().PaddingTop(6).Row(row =>
-                {
-                    row.RelativeItem()
-                        .Text($"Lausanne, le {_endDate.ToString("dd MMMM yyyy", _frenchCulture)}")
-                        .FontSize(10).FontColor(PrimaryColor);
-                });
+                col.Item().PaddingTop(4)
+                    .Text($"Lausanne, le {_endDate.ToString("d MMMM yyyy", Fr)}")
+                    .FontSize(9).FontColor(PrimaryColor);
             });
         }
 
@@ -167,6 +186,9 @@ namespace Api.Documents
             public int A, E, R, S, V, F, Vac, C, Total;
             public int Target;
             public double AbsScore => A + E + R * 0.5;
+            // Jours de cours = présences + absences + présences partielles + congés (+ visites) :
+            // jours programmés moins fériés et vacances.
+            public int JoursCours => Target > 0 ? Math.Max(1, Target - F - Vac) : Math.Max(0, Total - F - Vac);
             public int Retenus => Target > 0
                 ? Math.Max(1, Target - F - Vac - C)
                 : Math.Max(0, Total - F - Vac - C - V);
@@ -176,16 +198,21 @@ namespace Api.Documents
                 : 100.0;
         }
 
-        private Stats ComputeStats(DateTime start, DateTime end, int target)
+        private List<(DateTime Date, string Statut)> Jours(DateTime start, DateTime end)
         {
             var id = _stagiaire.Id.ToString();
-            var days = _presences.Where(p =>
-                    p.StagiaireId != null &&
-                    p.StagiaireId.Equals(id, StringComparison.OrdinalIgnoreCase) &&
-                    p.Date.Date >= start && p.Date.Date <= end &&
-                    N(p.Statut) != "n")
-                .Select(p => N(p.Statut))
+            return _presences
+                .Where(p => p.StagiaireId != null &&
+                            p.StagiaireId.Equals(id, StringComparison.OrdinalIgnoreCase) &&
+                            p.Date.Date >= start && p.Date.Date <= end)
+                .Select(p => (p.Date.Date, N(p.Statut)))
+                .OrderBy(p => p.Item1)
                 .ToList();
+        }
+
+        private Stats ComputeStats(DateTime start, DateTime end, int target)
+        {
+            var days = Jours(start, end).Select(j => j.Statut).Where(s => s != "n").ToList();
             return new Stats
             {
                 A = days.Count(s => s == "a"), E = days.Count(s => s == "e"), R = days.Count(s => s == "r"),
@@ -195,225 +222,379 @@ namespace Api.Documents
             };
         }
 
+        private static Stats Cumuler(List<Stats> l) => new Stats
+        {
+            A = l.Sum(x => x.A), E = l.Sum(x => x.E), R = l.Sum(x => x.R), S = l.Sum(x => x.S), V = l.Sum(x => x.V),
+            F = l.Sum(x => x.F), Vac = l.Sum(x => x.Vac), C = l.Sum(x => x.C), Total = l.Sum(x => x.Total),
+            Target = l.All(x => x.Target > 0) ? l.Sum(x => x.Target) : 0,
+        };
+
         // ── Contenu principal ─────────────────────────────────────────────────
         private void RenderContent(IContainer container)
         {
-            bool isTelecours = _session.SessionType?.ToLower().Contains("tele") == true;
-
-            // Périodes de la session jusqu'à celle de l'attestation ; la dernière est le relevé
-            // principal, toutes alimentent le suivi cumulatif.
-            var periodes = _session.Periodes?.Count > 0
-                ? _session.Periodes
-                : new List<PeriodeReleve> { new PeriodeReleve { Label = "Période", Start = _startDate, End = _endDate, TargetDays = _session.SessionTargetDays } };
-            var courante = periodes[^1];
-            var st = ComputeStats(courante.Start, courante.End, courante.TargetDays);
+            var periodes = Periodes;
+            // Relevé final : toute la session ; sinon la période du relevé.
+            var courante = !EstFinal ? periodes[^1] : new PeriodeReleve
+            {
+                Label     = CumulLabel(periodes) is var l && l.StartsWith("semaines") ? "S" + l.Substring(1) : "Session",
+                FirstWeek = periodes[0].FirstWeek,
+                Start     = periodes[0].Start,
+                End       = periodes[^1].End,
+            };
+            // Cumul des périodes (et non un calcul à part) : même taux que la ligne « Cumul » du tableau.
+            var st = EstFinal
+                ? Cumuler(periodes.Select(p => ComputeStats(p.Start, p.End, p.TargetDays)).ToList())
+                : ComputeStats(courante.Start, courante.End, courante.TargetDays);
 
             int retenus = st.Retenus;
             double presentsExact = Math.Max(0.0, retenus - st.AbsScore);
-            double sessionRate = st.Rate;
 
-            // Les visites à domicile (télécours) sont une catégorie à part — ni une présence en
-            // classe, ni une absence. Les congés autorisés ont leur propre part : ils sont visibles,
-            // mais exclus des jours retenus.
-            double visitesSlice  = isTelecours ? st.V : 0.0;
-            double presentsSlice = Math.Max(0.0, presentsExact - visitesSlice);
+            // Visites à domicile (télécours) : catégorie à part. Les présences partielles comptent
+            // pour ½ jour d'absence : la part « présence » de la journée reste dans les présences.
+            double visitesSlice  = IsTelecours ? st.V : 0.0;
+            double presentsSlice = Math.Max(0.0, presentsExact - visitesSlice - st.R * 0.5);
             int    presentsAffiche = (int)Math.Round(presentsSlice);
 
-            var slices = new List<(string label, string pieLabel, double count, SKColor skColor, Color pdfColor)>
+            // Pas de graphique sur le relevé final.
+            var slices = EstFinal ? null : new List<(double count, SKColor color)>
             {
-                ("Présent·e",              "Présent·e",        presentsSlice, SkPresent, ColPresent),
-                ("Visite à domicile",      "Visite à domicile", visitesSlice,  SkVisite,  ColVisite),
-                ("Absent·e non justifié·e", "Absent·e non justifié·e", st.A,  SkAbsent,  ColAbsent),
-                ("Excusé·e",               "Excusé·e",         st.E,          SkExcuse,  ColExcuse),
-                ("Participation partielle","Part. part.",      st.R * 0.5,    SkRetard,  ColRetard),
-                ("Congé autorisé",         "Congé autorisé",   st.C,          SkConge,   ColConge),
+                (presentsSlice, SKColor.Parse(CatPresence.Strong)),
+                (visitesSlice,  SKColor.Parse(CatVisite.Strong)),
+                (st.A,          SKColor.Parse(CatAbsNJ.Strong)),
+                (st.E,          SKColor.Parse(CatAbsJ.Strong)),
+                (st.R,          SKColor.Parse(CatPartiel.Strong)),   // une présence partielle = un jour
+                (st.C,          SKColor.Parse(CatConge.Strong)),
             }.Where(s => s.count > 0).ToList();
 
-            byte[] chartPng = GeneratePieChartPng(
-                slices.Select(s => (s.pieLabel, s.count, s.skColor)).ToList(),
-                retenus + st.C);
-
-            string startFmt = courante.Start.ToString("dd MMMM yyyy", _frenchCulture);
-            string endFmt   = courante.End.ToString("dd MMMM yyyy", _frenchCulture);
-            string mesureLabel = isTelecours ? "Mesure Français Télécours" : "Français & Intégration";
+            byte[] chartPng = slices == null ? null : GenerateDonutPng(slices);
 
             container.Column(col =>
             {
-                col.Spacing(9);
+                col.Spacing(7);
 
-                // ── Tableau d'informations ─────────────────────────────────────
-                col.Item().Table(table =>
-                {
-                    table.ColumnsDefinition(c =>
-                    {
-                        c.ConstantColumn(120);
-                        c.RelativeColumn();
-                    });
+                RenderInfos(col.Item(), courante);
 
-                    var infoRows = new List<(string, string)>
-                    {
-                        ("Participant·e", $"{_stagiaire.Firstname} {_stagiaire.LastName}"),
-                        ("Formation",     mesureLabel),
-                        ("Période",       $"{startFmt} au {endFmt}" + (periodes.Count > 1 || courante.Label != "Période" ? $" ({courante.Label.ToLower(_frenchCulture)})" : "")),
-                    };
-                    if (_stagiaire.DateFinParticipation.HasValue)
-                    {
-                        string interruptionDate = _stagiaire.DateFinParticipation.Value.ToString("dd MMMM yyyy", _frenchCulture);
-                        string motif = string.IsNullOrWhiteSpace(_stagiaire.RaisonInterruptionMesure)
-                            ? ""
-                            : $" Motif : {_stagiaire.RaisonInterruptionMesure}.";
-                        infoRows.Add(("", $"Mesure interrompue le {interruptionDate}.{motif}"));
-                    }
-                    if (!string.IsNullOrEmpty(_session.SessionName))
-                        infoRows.Add(("Session", $"{_session.SessionName} | Période {_session.SessionMonth}/3"));
-
-                    foreach (var (rowLabel, rowValue) in infoRows)
-                    {
-                        table.Cell()
-                            .Background(AccentColor)
-                            .BorderBottom(0.5f).BorderColor(Colors.White)
-                            .Padding(6).PaddingLeft(10)
-                            .Text(rowLabel)
-                            .SemiBold().FontSize(10).FontColor(Colors.White);
-
-                        table.Cell()
-                            .BorderBottom(0.5f).BorderLeft(0.5f).BorderColor(Colors.Grey.Lighten2)
-                            .Padding(6).PaddingLeft(10)
-                            .Text(rowValue)
-                            .FontSize(10).FontColor(PrimaryColor);
-                    }
-                });
-
-                // ── Boîtes statistiques ────────────────────────────────────────
+                // ── Indicateurs ────────────────────────────────────────────────
                 col.Item().Row(row =>
                 {
                     row.Spacing(4);
-                    row.RelativeItem().Element(c => StatBox(c,
-                        $"{presentsAffiche}", Plural(presentsAffiche, "Présence", "Présences"),
-                        Color.FromHex("#E0F5F3"), AccentColor));
-
-                    row.RelativeItem().Element(c => StatBox(c,
-                        $"{st.A}", Plural(st.A, "Absence non justifiée", "Absences non justifiées"),
-                        Color.FromHex("#FDECEA"), Color.FromHex("#C0392B")));
-
-                    row.RelativeItem().Element(c => StatBox(c,
-                        $"{st.E}", Plural(st.E, "Absence excusée", "Absences excusées"),
-                        Color.FromHex("#FEF9E7"), Color.FromHex("#E67E22")));
-
-                    row.RelativeItem().Element(c => StatBox(c,
-                        $"{st.R}", Plural(st.R, "Participation partielle", "Participations partielles"),
-                        Color.FromHex("#E8F4FC"), Color.FromHex("#1A6EA8")));
-
-                    row.RelativeItem().Element(c => StatBox(c,
-                        $"{st.C}", Plural(st.C, "Congé autorisé", "Congés autorisés"),
-                        Color.FromHex("#EEF2EC"), Color.FromHex("#4E6E4E")));
-
-                    if (st.S > 0)
-                        row.RelativeItem().Element(c => StatBox(c,
-                            $"{st.S}", Plural(st.S, "Journée de stage", "Journées de stage"),
-                            Color.FromHex("#E5F7E0"), Color.FromHex("#3E8E41")));
-
-                    if (isTelecours && st.V > 0)
-                        row.RelativeItem().Element(c => StatBox(c,
-                            $"{st.V}", Plural(st.V, "Visite à domicile", "Visites à domicile"),
-                            Color.FromHex("#F3E5F5"), Color.FromHex("#7B1FA2")));
+                    if (EstFinal)
+                        row.RelativeItem().Element(c => StatBox(c, st.JoursCours, CatTotal));
+                    row.RelativeItem().Element(c => StatBox(c, presentsAffiche, CatPresence));
+                    row.RelativeItem().Element(c => StatBox(c, st.A, CatAbsNJ));
+                    row.RelativeItem().Element(c => StatBox(c, st.E, CatAbsJ));
+                    row.RelativeItem().Element(c => StatBox(c, st.R, CatPartiel));
+                    row.RelativeItem().Element(c => StatBox(c, st.C, CatConge));
+                    if (IsTelecours && st.V > 0)
+                        row.RelativeItem().Element(c => StatBox(c, st.V, CatVisite));
                 });
 
-                // ── Camembert + pourcentage ────────────────────────────────────
-                col.Item().PaddingTop(2)
-                    .Text("Répartition des présences")
-                    .FontSize(12).Bold().FontColor(AccentColor);
-
-                col.Item().Row(row =>
+                // ── Graphique + taux (relevé final : taux global seul) ────────
+                if (EstFinal) col.Item().Element(c => RenderTauxGlobal(c, st));
+                else col.Item().Text("Répartition des présences").FontSize(11).Bold().FontColor(AccentColor);
+                if (!EstFinal) col.Item().Row(row =>
                 {
-                    row.ConstantItem(250).Height(170).Image(chartPng).FitArea();
+                    row.ConstantItem(150).Height(110).AlignCenter().Image(chartPng).FitArea();
 
-                    row.RelativeItem().AlignMiddle().PaddingLeft(12).Column(c =>
+                    row.RelativeItem().AlignMiddle().PaddingLeft(16).Column(c =>
                     {
-                        c.Item().AlignCenter()
-                            .Text($"{sessionRate:F0}%")
-                            .FontSize(32).Bold().FontColor(Color.FromHex("#2C5F8A"));
-                        c.Item().AlignCenter()
-                            .Text("de participation sur la période")
-                            .FontSize(10).FontColor(MediumGrey);
-                        c.Item().PaddingTop(6).AlignCenter()
-                            .Text($"{retenus} jour{(retenus > 1 ? "s" : "")} pris en compte sur {(st.Target > 0 ? st.Target : st.Total)} programmé{((st.Target > 0 ? st.Target : st.Total) > 1 ? "s" : "")}")
-                            .FontSize(9).FontColor(PrimaryColor);
-                        c.Item().AlignCenter()
-                            .Text($"{FormatJours(st.AbsScore)} d'absence équivalente")
+                        c.Item().Text($"{st.Rate:F0} %").FontSize(28).Bold().FontColor(PrimaryColor);
+                        c.Item().Text("de présence sur la période").FontSize(10).FontColor(MediumGrey);
+                        int prog = st.Target > 0 ? st.Target : st.Total;
+                        c.Item().PaddingTop(4)
+                            .Text($"{retenus} jour{(retenus > 1 ? "s" : "")} pris en compte / {prog} programmé{(prog > 1 ? "s" : "")}")
+                            .FontSize(9).FontColor(MediumGrey);
+                        c.Item().Text($"{FormatJours(st.AbsScore)} d'absence équivalente")
                             .FontSize(9).FontColor(MediumGrey);
                         if (st.C > 0)
-                            c.Item().AlignCenter()
-                                .Text($"{FormatJours(st.C)} de congé autorisé exclu{(st.C > 1 ? "s" : "")} (pas une absence)")
-                                .FontSize(9).FontColor(Color.FromHex("#4E6E4E"));
-                        if (st.F + st.Vac > 0)
-                            c.Item().AlignCenter()
-                                .Text($"{FormatJours(st.F + st.Vac)} férié{(st.F + st.Vac > 1 ? "s" : "")} / vacances exclu{(st.F + st.Vac > 1 ? "s" : "")}")
-                                .FontSize(9).FontColor(MediumGrey);
+                            c.Item().Text($"{FormatJours(st.C)} de congé autorisé, non compté{(st.C > 1 ? "s" : "")} comme absence")
+                                .FontSize(9).FontColor(Color.FromHex(CatConge.Text));
                     });
                 });
 
-                // ── Suivi cumulatif depuis le début de la session ──────────────
-                col.Item().PaddingTop(4)
-                    .Text("Suivi cumulatif depuis le début de la session")
-                    .FontSize(12).Bold().FontColor(AccentColor);
+                // ── Calendrier journalier ─────────────────────────────────────
+                col.Item().Text(EstFinal ? "Détail journalier des présences et des absences sur toute la session" : "Détail journalier des présences").FontSize(11).Bold().FontColor(AccentColor);
+                col.Item().Element(c => RenderCalendrier(c, courante));
 
-                var lignes = periodes.Select(p => (p.Label, Stats: ComputeStats(p.Start, p.End, p.TargetDays))).ToList();
+                // ── Séries d'absences ─────────────────────────────────────────
+                var series = SeriesAbsences(courante.Start, courante.End);
+                if (series.Count > 0)
+                {
+                    col.Item().Background(Color.FromHex(CatAbsNJ.Light)).Padding(6).Column(c =>
+                    {
+                        c.Item().Text($"Absences de {SerieMin} jours consécutifs ou plus")
+                            .FontSize(9.5f).Bold().FontColor(Color.FromHex(CatAbsNJ.Text));
+                        foreach (var (debut, fin, nb) in series)
+                            c.Item().Text($"Du {debut.ToString("dddd d MMMM", Fr)} au {fin.ToString("dddd d MMMM yyyy", Fr)} : {nb} jours")
+                                .FontSize(9).FontColor(PrimaryColor);
+                    });
+                }
+
+                // ── Suivi cumulatif ───────────────────────────────────────────
+                col.Item().Text("Suivi cumulatif depuis le début de la session").FontSize(11).Bold().FontColor(AccentColor);
+                RenderCumul(col.Item(), periodes);
+
+                col.Item().Text("Absence équivalente : une absence (justifiée ou non) compte 1 jour, une présence partielle ½ jour. " +
+                                "Les congés autorisés par les assistant·e·s sociaux·ales et les jours fériés ne sont pas des absences : " +
+                                "ils sont retirés des jours pris en compte.")
+                    .FontSize(7.5f).FontColor(MediumGrey);
+            });
+        }
+
+        // ── Taux de présence global (relevé final) ────────────────────────────
+        private static void RenderTauxGlobal(IContainer container, Stats st)
+        {
+            static string Nb(int n, string mot) => $"{n} {mot}{(n > 1 ? "s" : "")}";
+            int prog = st.Target > 0 ? st.Target : st.Total;
+            var deductions = new List<string>();
+            if (st.F > 0)   deductions.Add(st.F > 1 ? $"{st.F} jours fériés" : "1 jour férié");
+            if (st.Vac > 0) deductions.Add($"{Nb(st.Vac, "jour")} de vacances");
+            string total = $"{Nb(st.JoursCours, "jour")} de cours au total"
+                + (deductions.Count > 0 ? $" ({prog} programmés, moins {string.Join(" et ", deductions)})" : "");
+
+            container.Border(0.5f).BorderColor(Colors.Grey.Lighten2).PaddingVertical(5).PaddingHorizontal(10).Row(row =>
+            {
+                row.AutoItem().AlignMiddle().Text($"{st.Rate:F0} %").FontSize(26).Bold().FontColor(PrimaryColor);
+                row.RelativeItem().AlignMiddle().PaddingLeft(14).Column(c =>
+                {
+                    c.Item().Text("Taux de présence global sur l'ensemble de la session").FontSize(10.5f).Bold().FontColor(PrimaryColor);
+                    c.Item().Text(total).FontSize(9).FontColor(MediumGrey);
+                    c.Item().Text($"{FormatJours(st.AbsScore)} d'absence équivalente"
+                                  + (st.C > 0 ? $" · {FormatJours(st.C)} de congé autorisé, non compté{(st.C > 1 ? "s" : "")} comme absence" : ""))
+                        .FontSize(9).FontColor(MediumGrey);
+                });
+            });
+        }
+
+        // ── Tableau d'identification ──────────────────────────────────────────
+        // Participant·e / Mesure (avec dates de début et de fin) / Période.
+        private void RenderInfos(IContainer container, PeriodeReleve courante)
+        {
+            string mesure = MesureLabel();
+            DateTime debutMesure = _session.SessionStartDate > DateTime.MinValue ? _session.SessionStartDate : _startDate;
+            if (_session.SessionEndDate > DateTime.MinValue)
+                mesure += $" · du {debutMesure.ToString("d MMMM yyyy", Fr)} au {_session.SessionEndDate.ToString("d MMMM yyyy", Fr)}";
+
+            string periode = $"{courante.Start.ToString("d MMMM", Fr)} au {courante.End.ToString("d MMMM yyyy", Fr)}";
+            if (courante.Label.StartsWith("Semaines"))
+                periode += $" · {courante.Label.ToLower(Fr)}";
+
+            var rows = new List<(string, string)>
+            {
+                ("Participant·e", $"{_stagiaire.Firstname?.Trim()} {_stagiaire.LastName?.Trim()}".Trim()),
+                ("Mesure",        mesure),
+                ("Période",       periode),
+            };
+            if (_stagiaire.DateFinParticipation.HasValue)
+            {
+                string motif = string.IsNullOrWhiteSpace(_stagiaire.RaisonInterruptionMesure)
+                    ? "" : $" Motif : {_stagiaire.RaisonInterruptionMesure.Trim()}.";
+                rows.Add(("Interruption", $"Mesure interrompue le {_stagiaire.DateFinParticipation.Value.ToString("d MMMM yyyy", Fr)}.{motif}"));
+            }
+
+            container.Table(table =>
+            {
+                table.ColumnsDefinition(c =>
+                {
+                    c.ConstantColumn(105);
+                    c.RelativeColumn();
+                });
+
+                foreach (var (label, value) in rows)
+                {
+                    // AlignMiddle sur les deux cellules : le libellé et la valeur restent alignés
+                    // même quand la valeur passe sur deux lignes.
+                    table.Cell().Background(AccentColor)
+                        .BorderBottom(0.5f).BorderColor(Colors.White)
+                        .PaddingVertical(5).PaddingLeft(10).AlignMiddle()
+                        .Text(label).SemiBold().FontSize(9.5f).FontColor(Colors.White);
+
+                    table.Cell().BorderBottom(0.5f).BorderColor(Colors.Grey.Lighten2)
+                        .PaddingVertical(5).PaddingLeft(10).AlignMiddle()
+                        .Text(value).FontSize(9.5f).FontColor(PrimaryColor);
+                }
+            });
+        }
+
+        private string MesureLabel()
+        {
+            if (IsTelecours) return "Français en Télécours";
+            var t = (_session.SessionType ?? "").ToLower();
+            if (t.Contains("a2")) return "Français & Intégration · A2";
+            if (t.Contains("a1")) return "Français & Intégration · A1";
+            return "Français & Intégration";
+        }
+
+        // ── Calendrier compact lundi → vendredi ───────────────────────────────
+        private void RenderCalendrier(IContainer container, PeriodeReleve courante)
+        {
+            var parJour = Jours(courante.Start, courante.End).ToDictionary(j => j.Date, j => j.Statut);
+            var lundi = courante.Start.AddDays(-(((int)courante.Start.DayOfWeek + 6) % 7));
+            int nbSemaines = (int)Math.Ceiling((courante.End - lundi).TotalDays / 7.0 + 0.0001);
+            nbSemaines = Math.Max(1, nbSemaines);
+            string[] jours = { "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi" };
+
+            container.Column(col =>
+            {
                 col.Item().Table(table =>
                 {
                     table.ColumnsDefinition(c =>
                     {
-                        c.RelativeColumn(2.2f);
-                        c.RelativeColumn(1.4f);
-                        c.RelativeColumn(1.2f);
-                        c.RelativeColumn(1.4f);
-                        c.RelativeColumn(1f);
+                        c.ConstantColumn(28);
+                        for (int i = 0; i < 5; i++) c.RelativeColumn();
                     });
 
-                    void Head(string t) => table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten1)
-                        .PaddingVertical(4).PaddingHorizontal(6).Text(t).FontSize(8.5f).SemiBold().FontColor(MediumGrey);
-                    Head("Période");
-                    Head("Jours programmés");
-                    Head("Congés autorisés");
-                    Head("Absence équivalente");
-                    Head("Présence");
+                    table.Cell().Text("");
+                    foreach (var j in jours)
+                        table.Cell().PaddingBottom(2).AlignCenter().Text(j).FontSize(8).SemiBold().FontColor(MediumGrey);
 
-                    void Line(string label, Stats s, bool cumul)
+                    for (int w = 0; w < nbSemaines; w++)
                     {
-                        var bg = cumul ? Color.FromHex("#EEF6F6") : Colors.White;
-                        int prog = s.Target > 0 ? s.Target : s.Total;
-                        string progTxt = s.Retenus != prog ? $"{prog} ({s.Retenus} retenus)" : $"{prog}";
-                        void Cell(string t, bool bold = false, Color? color = null)
+                        table.Cell().AlignMiddle().Text($"S{courante.FirstWeek + w}").FontSize(8.5f).Bold().FontColor(MediumGrey);
+                        for (int d = 0; d < 5; d++)
                         {
-                            var text = table.Cell().Background(bg).BorderBottom(0.5f).BorderColor(Colors.Grey.Lighten2)
-                                .PaddingVertical(4).PaddingHorizontal(6).Text(t).FontSize(9).FontColor(color ?? PrimaryColor);
-                            if (bold || cumul) text.Bold();
+                            var date = lundi.AddDays(w * 7 + d);
+                            bool dansPeriode = date >= courante.Start && date <= courante.End;
+                            string statut = dansPeriode && parJour.TryGetValue(date, out var s) ? s : null;
+                            var cat = CategorieDe(statut);
+                            string bg = cat?.Light ?? "#F3F4F6";
+                            string bord = cat?.Strong ?? "#F3F4F6";
+                            string mention = statut switch
+                            {
+                                "f"   => "Jour férié",
+                                "vac" => "Vacances",
+                                "n"   => "Hors inscription",
+                                // En plus de la couleur : présence partielle écrite en toutes lettres.
+                                "r"   => "Partielle",
+                                _     => "",
+                            };
+
+                            // Relevé final : lignes plus basses, les 12 semaines tiennent sur une page.
+                            table.Cell().Padding(1.5f).Background(Color.FromHex(bg))
+                                .BorderLeft(3).BorderColor(Color.FromHex(bord))
+                                .Height(EstFinal ? 14 : 22).PaddingHorizontal(4).AlignMiddle().Row(r =>
+                                {
+                                    r.AutoItem().Text(date.ToString("dd.MM", Fr)).FontSize(8.5f).SemiBold()
+                                        .FontColor(dansPeriode && cat != null ? PrimaryColor : Color.FromHex("#9CA3AF"));
+                                    if (mention != "")
+                                        r.RelativeItem().AlignRight().Text(mention).FontSize(7)
+                                            .FontColor(statut == "r" ? Color.FromHex(CatPartiel.Text) : MediumGrey);
+                                });
                         }
-                        Cell(label);
-                        Cell(progTxt);
-                        Cell(s.C > 0 ? FormatJours(s.C) : "—");
-                        Cell(FormatJours(s.AbsScore));
-                        Cell($"{s.Rate:F0} %", true, cumul ? AccentColor : (Color?)null);
-                    }
-
-                    foreach (var (label, s) in lignes) Line(label, s, false);
-
-                    if (lignes.Count > 1)
-                    {
-                        var cumul = new Stats
-                        {
-                            A = lignes.Sum(l => l.Stats.A), E = lignes.Sum(l => l.Stats.E), R = lignes.Sum(l => l.Stats.R),
-                            S = lignes.Sum(l => l.Stats.S), V = lignes.Sum(l => l.Stats.V), F = lignes.Sum(l => l.Stats.F),
-                            Vac = lignes.Sum(l => l.Stats.Vac), C = lignes.Sum(l => l.Stats.C), Total = lignes.Sum(l => l.Stats.Total),
-                            Target = lignes.All(l => l.Stats.Target > 0) ? lignes.Sum(l => l.Stats.Target) : 0,
-                        };
-                        Line($"Cumul {CumulLabel(periodes)}", cumul, true);
                     }
                 });
 
-                col.Item().Text("Absence équivalente : une absence (excusée ou non) compte 1 jour, une participation partielle ½ jour. " +
-                                "Les congés autorisés, fériés et vacances ne sont pas des absences : ils sont retirés des jours pris en compte.")
-                    .FontSize(7.5f).FontColor(MediumGrey);
+                // Légende : mêmes termes et mêmes couleurs que les indicateurs et le graphique
+                col.Item().PaddingTop(4).Row(r =>
+                {
+                    var legende = new List<Categorie> { CatPresence, CatAbsNJ, CatAbsJ, CatPartiel, CatConge };
+                    if (IsTelecours) legende.Add(CatVisite);
+                    foreach (var cat in legende)
+                    {
+                        r.AutoItem().PaddingRight(10).Row(l =>
+                        {
+                            l.ConstantItem(9).Height(9).Background(Color.FromHex(cat.Strong));
+                            l.AutoItem().PaddingLeft(3).Text(cat.Singulier).FontSize(7.5f).FontColor(MediumGrey);
+                        });
+                    }
+                    r.AutoItem().Row(l =>
+                    {
+                        l.ConstantItem(9).Height(9).Background(NeutralBg).Border(0.5f).BorderColor(Colors.Grey.Lighten2);
+                        l.AutoItem().PaddingLeft(3).Text("Pas de cours").FontSize(7.5f).FontColor(MediumGrey);
+                    });
+                });
+            });
+        }
+
+        // Statut → catégorie affichée. Les journées de stage sont des présences ; les jours sans
+        // cours (fériés, vacances, hors inscription, jours non programmés) restent neutres.
+        private Categorie CategorieDe(string statut) => statut switch
+        {
+            null              => null,
+            "p" or "s"        => CatPresence,
+            "a"               => CatAbsNJ,
+            "e"               => CatAbsJ,
+            "r"               => CatPartiel,
+            "c"               => CatConge,
+            "v"               => IsTelecours ? CatVisite : CatPresence,
+            _                 => null,   // f, vac, n
+        };
+
+        // Séries d'au moins SerieMin jours de cours d'absence consécutifs.
+        private List<(DateTime Debut, DateTime Fin, int Nb)> SeriesAbsences(DateTime start, DateTime end)
+        {
+            var result = new List<(DateTime, DateTime, int)>();
+            DateTime? debut = null, fin = null;
+            int nb = 0;
+
+            void Clore()
+            {
+                if (nb >= SerieMin) result.Add((debut!.Value, fin!.Value, nb));
+                debut = null; fin = null; nb = 0;
+            }
+
+            foreach (var (date, statut) in Jours(start, end))
+            {
+                if (statut is "f" or "vac") continue;           // neutre : ni compté, ni interruption
+                if (StatutsSerie.Contains(statut))
+                {
+                    debut ??= date; fin = date; nb++;
+                }
+                else Clore();
+            }
+            Clore();
+            return result;
+        }
+
+        // ── Tableau cumulatif ─────────────────────────────────────────────────
+        private void RenderCumul(IContainer container, List<PeriodeReleve> periodes)
+        {
+            var lignes = periodes.Select(p => (p.Label, Stats: ComputeStats(p.Start, p.End, p.TargetDays))).ToList();
+            container.Table(table =>
+            {
+                table.ColumnsDefinition(c =>
+                {
+                    c.RelativeColumn(2.2f);
+                    c.RelativeColumn(1.4f);
+                    c.RelativeColumn(1.3f);
+                    c.RelativeColumn(1.4f);
+                    c.RelativeColumn(1f);
+                });
+
+                void Head(string t) => table.Cell().Background(NeutralBg)
+                    .PaddingVertical(3).PaddingHorizontal(6).Text(t).FontSize(8.5f).SemiBold().FontColor(MediumGrey);
+                Head("Période");
+                Head("Jours prévus");
+                Head("Congés autorisés");
+                Head("Absence équivalente");
+                Head("Présence");
+
+                void Line(string label, Stats s, bool cumul)
+                {
+                    var bg = cumul ? Color.FromHex("#EEF6F6") : Colors.White;
+                    int prog = s.Target > 0 ? s.Target : s.Total;
+                    string progTxt = s.Retenus != prog ? $"{prog} ({s.Retenus} retenus)" : $"{prog}";
+                    void Cell(string t, bool bold = false)
+                    {
+                        var text = table.Cell().Background(bg).BorderBottom(0.5f).BorderColor(Colors.Grey.Lighten2)
+                            .PaddingVertical(3).PaddingHorizontal(6).Text(t).FontSize(9)
+                            .FontColor(cumul ? AccentColor : PrimaryColor);
+                        if (bold || cumul) text.Bold();
+                    }
+                    Cell(label);
+                    Cell(progTxt);
+                    Cell(s.C > 0 ? FormatJours(s.C) : "0");
+                    Cell(FormatJours(s.AbsScore));
+                    Cell($"{s.Rate:F0} %", true);
+                }
+
+                foreach (var (label, s) in lignes) Line(label, s, false);
+
+                if (lignes.Count > 1)
+                {
+                    var cumul = Cumuler(lignes.Select(l => l.Stats).ToList());
+                    Line($"Cumul {CumulLabel(periodes)}", cumul, true);
+                }
             });
         }
 
@@ -432,141 +613,65 @@ namespace Api.Documents
             return "depuis le début";
         }
 
-        // ── Boîte statistique colorée ─────────────────────────────────────────
-        private static void StatBox(IContainer container, string value, string label,
-            Color bgColor, Color valueColor)
+        // ── Indicateur coloré ─────────────────────────────────────────────────
+        private static void StatBox(IContainer container, int value, Categorie cat)
         {
-            container.Padding(1).Background(bgColor).Padding(10).AlignCenter().Column(c =>
+            container.Background(Color.FromHex(cat.Light)).PaddingVertical(6).PaddingHorizontal(4).AlignCenter().Column(c =>
             {
-                c.Item().AlignCenter().Text(value).FontSize(24).Bold().FontColor(valueColor);
-                c.Item().AlignCenter().Text(label).FontSize(10).FontColor(Color.FromHex("#4A4A4A"));
+                c.Item().AlignCenter().Text($"{value}").FontSize(18).Bold().FontColor(Color.FromHex(cat.Text));
+                c.Item().AlignCenter().Text(value > 1 ? cat.Pluriel : cat.Singulier)
+                    .FontSize(8).FontColor(Color.FromHex("#4A4A4A"));
             });
         }
 
-        // ── Camembert plein avec traits de repère et étiquettes ───────────────
-        private static byte[] GeneratePieChartPng(
-            List<(string label, double count, SKColor color)> slices,
-            int total)
+        // ── Anneau (donut) sans étiquettes : la légende = les indicateurs ─────
+        private static byte[] GenerateDonutPng(List<(double count, SKColor color)> slices)
         {
-            const int W = 800, H = 475;
-            const float cx = 388f, cy = 238f;
-            const float r  = 163f;
+            const int S = 440;
+            const float c = S / 2f, r = 200f, trou = 108f;
 
-            using var surface = SKSurface.Create(
-                new SKImageInfo(W, H, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var surface = SKSurface.Create(new SKImageInfo(S, S, SKColorType.Rgba8888, SKAlphaType.Premul));
             var canvas = surface.Canvas;
             canvas.Clear(SKColors.White);
 
-            if (total == 0 || slices.Count == 0)
+            double total = slices.Sum(s => s.count);
+            if (total <= 0)
             {
-                using var p = new SKPaint
-                    { Color = new SKColor(220, 220, 220), IsAntialias = true, Style = SKPaintStyle.Fill };
-                canvas.DrawCircle(cx, cy, r, p);
+                using var p = new SKPaint { Color = new SKColor(225, 225, 225), IsAntialias = true };
+                canvas.DrawCircle(c, c, r, p);
+            }
+            else if (slices.Count == 1)
+            {
+                // Une seule catégorie (ex. 100 % de présence) : disque plein, sans trait de séparation.
+                using var p = new SKPaint { Color = slices[0].color, IsAntialias = true };
+                canvas.DrawCircle(c, c, r, p);
             }
             else
             {
-                double grandTotal = slices.Sum(s => s.count);
-
-                // Positionne le milieu de "Présent" à gauche (180°) pour la lisibilité
-                double presentFrac = grandTotal > 0 ? slices[0].count / grandTotal : 1.0;
-                float startAngle = 180f - (float)(presentFrac * 360.0 / 2.0);
-
-                var drawn = new List<(string label, float midAngle)>();
-
-                foreach (var (label, count, color) in slices)
+                var rect = new SKRect(c - r, c - r, c + r, c + r);
+                float angle = -90f;
+                foreach (var (count, color) in slices)
                 {
-                    // SKPath.ArcTo dessine un arc invisible quand sweep == 360°
-                    // (le point de départ et d'arrivée coïncident) → on plafonne légèrement.
-                    float sweep = Math.Min(359.99f, (float)(count / grandTotal * 360.0));
-                    var rect = new SKRect(cx - r, cy - r, cx + r, cy + r);
-
-                    using var fill = new SKPaint
-                        { Color = color, IsAntialias = true, Style = SKPaintStyle.Fill };
+                    float sweep = (float)(count / total * 360.0);
+                    using var fill = new SKPaint { Color = color, IsAntialias = true, Style = SKPaintStyle.Fill };
                     using var path = new SKPath();
-                    path.MoveTo(cx, cy);
-                    path.ArcTo(rect, startAngle, sweep, false);
+                    path.MoveTo(c, c);
+                    path.ArcTo(rect, angle, sweep, false);
                     path.Close();
                     canvas.DrawPath(path, fill);
 
-                    using var sep = new SKPaint
-                    {
-                        Color = SKColors.White, IsAntialias = true,
-                        Style = SKPaintStyle.Stroke, StrokeWidth = 2f
-                    };
+                    using var sep = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f };
                     canvas.DrawPath(path, sep);
-
-                    drawn.Add((label, startAngle + sweep / 2f));
-                    startAngle += sweep;
-                }
-
-                // Traits de repère + étiquettes
-                foreach (var (label, midAngle) in drawn)
-                {
-                    double rad = midAngle * Math.PI / 180.0;
-                    float cosA = (float)Math.Cos(rad);
-                    float sinA = (float)Math.Sin(rad);
-
-                    float p1x = cx + r * cosA;
-                    float p1y = cy + r * sinA;
-                    float p2x = cx + (r + 35f) * cosA;
-                    float p2y = cy + (r + 35f) * sinA;
-
-                    bool right = cosA >= 0;
-                    float p3x = right ? p2x + 33f : p2x - 33f;
-                    float p3y = p2y;
-
-                    using var line = new SKPaint
-                    {
-                        Color = new SKColor(160, 160, 160), IsAntialias = true,
-                        Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f
-                    };
-                    canvas.DrawLine(p1x, p1y, p2x, p2y, line);
-                    canvas.DrawLine(p2x, p2y, p3x, p3y, line);
-
-                    using var txt = new SKPaint
-                    {
-                        Color = new SKColor(50, 50, 50), IsAntialias = true,
-                        TextSize = 26f, TextAlign = right ? SKTextAlign.Left : SKTextAlign.Right
-                    };
-
-                    // Libellés longs (ex. "Visite à domicile") : retour à la ligne plutôt que de
-                    // dépasser le bord du canevas.
-                    var lines = WrapLabel(label, txt, 150f);
-                    float lineHeight = txt.TextSize + 4f;
-                    float firstLineY = p3y + 7f - (lines.Count - 1) * lineHeight / 2f;
-                    for (int li = 0; li < lines.Count; li++)
-                        canvas.DrawText(lines[li], right ? p3x + 4f : p3x - 4f, firstLineY + li * lineHeight, txt);
+                    angle += sweep;
                 }
             }
+
+            using (var hole = new SKPaint { Color = SKColors.White, IsAntialias = true })
+                canvas.DrawCircle(c, c, trou, hole);
 
             using var img  = surface.Snapshot();
             using var data = img.Encode(SKEncodedImageFormat.Png, 100);
             return data.ToArray();
-        }
-
-        // Découpe un libellé trop large pour tenir sur une ligne en plusieurs lignes, en coupant
-        // sur les espaces (jamais au milieu d'un mot).
-        private static List<string> WrapLabel(string label, SKPaint paint, float maxWidth)
-        {
-            var words = (label ?? "").Split(' ');
-            if (words.Length <= 1 || paint.MeasureText(label) <= maxWidth)
-                return new List<string> { label };
-
-            var lines = new List<string>();
-            var current = words[0];
-            for (int i = 1; i < words.Length; i++)
-            {
-                var candidate = current + " " + words[i];
-                if (paint.MeasureText(candidate) <= maxWidth)
-                    current = candidate;
-                else
-                {
-                    lines.Add(current);
-                    current = words[i];
-                }
-            }
-            lines.Add(current);
-            return lines;
         }
 
         private static string FormatJours(double count)
@@ -576,14 +681,10 @@ namespace Api.Documents
                 int n = (int)count;
                 return $"{n} jour{(n > 1 ? "s" : "")}";
             }
-            // ex: 0.5 → "0,5 jour"  |  1.5 → "1,5 jour"  |  4.5 → "4,5 jours"
-            return count.ToString("0.#", new CultureInfo("fr-FR")) + (count >= 2 ? " jours" : " jour");
+            return count.ToString("0.#", Fr) + (count >= 2 ? " jours" : " jour");
         }
 
         private static string N(string statut)
             => string.IsNullOrWhiteSpace(statut) ? "p" : statut.Trim().ToLower();
-
-        private static string Plural(double n, string singular, string plural)
-            => n <= 1 ? singular : plural;
     }
 }

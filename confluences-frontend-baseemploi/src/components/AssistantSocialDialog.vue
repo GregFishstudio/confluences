@@ -12,7 +12,10 @@
           <v-col cols="6"><v-text-field v-model="form.prenom" label="Prénom" variant="outlined" density="compact" /></v-col>
           <v-col cols="6"><v-text-field v-model="form.nom" label="Nom" variant="outlined" density="compact" /></v-col>
           <v-col cols="12"><v-text-field v-model="form.email" label="Email *" type="email" variant="outlined" density="compact" /></v-col>
-          <v-col cols="6"><v-text-field v-model="form.telephone" label="Téléphone" variant="outlined" density="compact" /></v-col>
+          <v-col cols="6"><v-text-field
+            v-model="form.telephone" label="Téléphone" variant="outlined" density="compact"
+            :rules="[v => !v || v.trim().length <= 50 || `Trop long : ${v.trim().length} caractères, 50 au maximum (une remarque va dans « Remarques »).`]"
+          /></v-col>
           <v-col cols="6">
             <v-combobox v-model="form.organisme" :items="organismes" label="Service / organisme" variant="outlined" density="compact" />
           </v-col>

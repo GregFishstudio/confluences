@@ -33,7 +33,20 @@
           <v-icon start size="small">mdi-flag-checkered</v-icon>
           Partie 3
         </v-tab>
+        <v-tab value="historique">
+          <v-icon start size="small">mdi-history</v-icon>
+          Bilans précédents
+          <v-chip v-if="precedents.length" size="x-small" class="ml-2" variant="tonal">{{ precedents.length }}</v-chip>
+        </v-tab>
       </v-tabs>
+
+      <v-alert v-if="fige" type="info" variant="tonal" density="compact" rounded="0" icon="mdi-lock-outline">
+        <b>Bilan figé</b> : {{ raisonGel }} Il peut être consulté et imprimé, mais plus modifié.
+      </v-alert>
+      <v-alert v-else-if="limitesActives" type="info" variant="tonal" density="compact" rounded="0" icon="mdi-text-short">
+        Dès 2027, chaque rubrique a une longueur maximale (compteur sous le champ) : la partie rédigée du bilan tient sur une page.
+      </v-alert>
+      <v-alert v-if="saveError" type="error" variant="tonal" density="compact" rounded="0" closable @click:close="saveError = ''">{{ saveError }}</v-alert>
 
       <!-- ══ Contenu ══════════════════════════════════════════════════════════ -->
       <v-card-text class="pa-4 flex-grow-1" style="overflow-y: auto;">
@@ -49,10 +62,11 @@
           <!-- ──────────────────────────────────────────────────────────────── -->
           <v-window-item>
             <label class="text-caption font-weight-bold text-grey-darken-1">
-              Évaluation linguistique / Globale
+              Évaluation linguistique / globale
             </label>
             <v-textarea
               v-model="bilanText"
+              :readonly="fige" v-bind="limite('EvaluationText', bilanText)"
               label="Progrès, assiduité, acquis..."
               variant="outlined"
               rows="12"
@@ -71,10 +85,11 @@
 
               <!-- Insertion sociale -->
               <label class="text-caption font-weight-bold text-grey-darken-1">
-                Insertion Socio-Professionnelle
+                Insertion socioprofessionnelle
               </label>
               <v-textarea
                 v-model="socialInsertionText"
+                :readonly="fige" v-bind="limite('SocialInsertionText', socialInsertionText)"
                 variant="outlined"
                 density="compact"
                 rows="3"
@@ -83,10 +98,11 @@
 
               <!-- Compétences numériques -->
               <label class="text-caption font-weight-bold text-grey-darken-1">
-                Compétences Numériques
+                Compétences numériques
               </label>
               <v-textarea
                 v-model="digitalSkillsText"
+                :readonly="fige" v-bind="limite('DigitalSkillsText', digitalSkillsText)"
                 variant="outlined"
                 density="compact"
                 rows="3"
@@ -96,7 +112,7 @@
               <!-- ── Accompagnement individualisé — AUTOMATIQUE ── -->
               <div class="mb-1 d-flex align-center gap-2">
                 <label class="text-caption font-weight-bold text-grey-darken-1">
-                  Accompagnement Individualisé
+                  Accompagnement individualisé
                 </label>
                 <v-chip size="x-small" color="primary" variant="tonal" class="ml-1">
                   Données de la session
@@ -197,6 +213,7 @@
               </label>
               <v-textarea
                 v-model="individualAccompanyingText"
+                :readonly="fige" v-bind="limite('IndividualAccompanyingText', individualAccompanyingText)"
                 variant="outlined"
                 density="compact"
                 rows="3"
@@ -209,10 +226,11 @@
             <!-- ── Bloc Télécours ── -->
             <template v-else-if="isTelecours">
               <label class="text-caption font-weight-bold text-grey-darken-1">
-                Visites à Domicile
+                Visites à domicile
               </label>
               <v-textarea
                 v-model="homeVisitsText"
+                :readonly="fige" v-bind="limite('HomeVisitsText', homeVisitsText)"
                 variant="outlined"
                 rows="10"
                 class="mt-1"
@@ -235,12 +253,12 @@
 
             <v-textarea
               v-model="followUpActions"
+              :readonly="fige" v-bind="limite('FollowUpActions', followUpActions)"
               :color="perspectiveConfig.color"
               variant="outlined"
               rows="10"
               :placeholder="perspectiveConfig.placeholder"
-              clearable
-              counter
+              :clearable="!fige"
               auto-grow
             />
 
@@ -260,16 +278,43 @@
               </div>
               <v-textarea
                 v-model="objectivesText"
+                :readonly="fige" v-bind="limite('ObjectivesText', objectivesText)"
                 color="deep-purple"
                 variant="outlined"
                 rows="6"
                 placeholder="Indiquez les objectifs fixés pour la suite du parcours."
-                clearable
+                :clearable="!fige"
                 auto-grow
               />
             </template>
           </v-window-item>
 
+          <!-- ──────────────────────────────────────────────────────────────── -->
+          <!-- Bilans des sessions précédentes (lecture seule)                -->
+          <!-- ──────────────────────────────────────────────────────────────── -->
+          <v-window-item value="historique">
+            <div v-if="isLoadingPrecedents" class="d-flex justify-center py-6"><v-progress-circular indeterminate color="primary" /></div>
+            <div v-else-if="!precedents.length" class="text-body-2 text-grey text-center py-6">Aucun bilan pour les sessions précédentes.</div>
+            <v-expansion-panels v-else variant="accordion" :model-value="[0]" multiple>
+              <v-expansion-panel v-for="b in precedents" :key="`${b.year}-${b.number}`">
+                <v-expansion-panel-title>
+                  <div class="d-flex flex-wrap align-center ga-2">
+                    <b>Session {{ b.number }} — {{ b.year }}</b>
+                    <span v-if="b.classe" class="text-caption text-medium-emphasis">{{ b.classe }}</span>
+                    <v-chip v-if="b.oralLevel || b.writtenLevel" size="small" color="primary" variant="tonal">
+                      Niveau : {{ niveauTexte(b) }}
+                    </v-chip>
+                  </div>
+                </v-expansion-panel-title>
+                <v-expansion-panel-text>
+                  <div v-for="r in rubriquesPrecedent(b)" :key="r.titre" class="mb-3">
+                    <div class="text-caption font-weight-bold text-primary">{{ r.titre }}</div>
+                    <div class="text-body-2 bilan-precedent">{{ r.texte }}</div>
+                  </div>
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+            </v-expansion-panels>
+          </v-window-item>
         </v-window>
       </v-card-text>
 
@@ -281,7 +326,7 @@
         <v-btn variant="text" color="grey-darken-1" @click="closeModal" :disabled="isSaving">
           Annuler
         </v-btn>
-        <v-btn color="primary" variant="flat" @click="saveBilan" :loading="isSaving">
+        <v-btn v-if="!fige" color="primary" variant="flat" @click="saveBilan" :loading="isSaving" :disabled="!!depassements.length">
           <v-icon start>mdi-content-save</v-icon>
           Enregistrer
         </v-btn>
@@ -294,6 +339,8 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import API_BASE from '@/services/api'
+import { readApiError } from '@/utils/inscriptionOptions'
+import { ANNEE_LIMITES, LIMITES_FI, LIMITES_TELECOURS, nettoyer } from '@/utils/bilanRegles'
 
 // ─── Props & Emits ────────────────────────────────────────────────────────────
 const props = defineProps({
@@ -317,6 +364,15 @@ const digitalSkillsText          = ref('')
 const individualAccompanyingText = ref('')
 const homeVisitsText             = ref('')
 const objectivesText             = ref('')
+
+// Bilan figé (session terminée) : lecture seule.
+const fige                       = ref(false)
+const raisonGel                  = ref('')
+const saveError                  = ref('')
+
+// Bilans des sessions précédentes
+const precedents                 = ref([])
+const isLoadingPrecedents        = ref(false)
 
 // Activités d'accompagnement (depuis la matrice)
 // Structure : [{ activityKey, label, type, count }]
@@ -367,11 +423,71 @@ const perspectiveConfig = computed(() => {
   }
 })
 
+// ─── Longueur maximale par rubrique (dès 2027) ───────────────────────────────
+const limitesActives = computed(() => Number(props.periodInfo?.year) >= ANNEE_LIMITES)
+const limites = computed(() => !limitesActives.value ? {} : (isTelecours.value ? LIMITES_TELECOURS : LIMITES_FI))
+const NOMS_RUBRIQUES = {
+  EvaluationText: 'Cours de français', SocialInsertionText: 'Insertion socio-professionnelle',
+  DigitalSkillsText: "Utilisation de l'informatique", IndividualAccompanyingText: 'Notes d’accompagnement',
+  HomeVisitsText: 'Visites à domicile', ObjectivesText: 'Objectifs',
+}
+const nomRubrique = (champ) => champ === 'FollowUpActions' ? perspectiveConfig.value.label : NOMS_RUBRIQUES[champ]
+// Attributs du champ : compteur et message si trop long (rien avant 2027).
+function limite(champ, valeur) {
+  const max = limites.value[champ]
+  if (!max) return {}
+  const n = nettoyer(valeur).length
+  return {
+    counter: max,
+    persistentCounter: true,
+    counterValue: () => n,
+    hint: `${max} caractères au maximum (environ ${Math.round(max / 105)} lignes du PDF)`,
+    persistentHint: true,
+    errorMessages: n > max ? [`Trop long : ${n} caractères sur ${max}. Raccourcissez pour que le bilan tienne sur une page.`] : [],
+  }
+}
+const valeursChamps = () => ({
+  EvaluationText: bilanText.value, SocialInsertionText: socialInsertionText.value, DigitalSkillsText: digitalSkillsText.value,
+  IndividualAccompanyingText: individualAccompanyingText.value, HomeVisitsText: homeVisitsText.value,
+  FollowUpActions: followUpActions.value, ObjectivesText: objectivesText.value,
+})
+const depassements = computed(() => Object.entries(limites.value)
+  .map(([champ, max]) => ({ champ, max, n: nettoyer(valeursChamps()[champ]).length }))
+  .filter(d => d.n > d.max))
+
+// ─── Bilans précédents ────────────────────────────────────────────────────────
+const niveauTexte = (b) => b.oralLevel && b.writtenLevel && b.oralLevel !== b.writtenLevel
+  ? `oral ${b.oralLevel} · écrit ${b.writtenLevel}` : (b.oralLevel || b.writtenLevel)
+function rubriquesPrecedent(b) {
+  const tele = /t[ée]l[ée]/i.test(b.classe || '') || (!!b.homeVisitsText && !b.socialInsertionText)
+  const list = tele
+    ? [['Cours de français', b.evaluationText], ['Visites à domicile', b.homeVisitsText], ['Insertion sociale', b.followUpActions], ['Objectifs', b.objectivesText]]
+    : [['Cours de français', b.evaluationText], ['Insertion socio-professionnelle', b.socialInsertionText], ["Utilisation de l'informatique", b.digitalSkillsText],
+       ['Accompagnement individualisé (notes)', b.individualAccompanyingText], ['Perspectives et objectifs', b.followUpActions]]
+  return list.filter(([, t]) => t && t.trim()).map(([titre, texte]) => ({ titre, texte: nettoyer(texte) }))
+}
+const fetchPrecedents = async () => {
+  isLoadingPrecedents.value = true
+  precedents.value = []
+  const userId = props.stagiaireData?.id || props.stagiaireData?.stagiaireId
+  const { year, quarter } = props.periodInfo
+  try {
+    const res = await fetch(`${API_BASE}/api/documents/bilans-precedents/${userId}?year=${year}&quarter=${quarter}`,
+      { headers: { Authorization: `Bearer ${localStorage.getItem('access_token')}` } })
+    if (res.ok) precedents.value = await res.json()
+  } catch (e) {
+    console.error('Erreur chargement bilans précédents:', e)
+  } finally {
+    isLoadingPrecedents.value = false
+  }
+}
+
 // ─── Watcher — ouvre la modal ────────────────────────────────────────────────
 watch(() => props.modelValue, async (isOpen) => {
   if (isOpen) {
     activeTab.value = 0
     resetForm()
+    fetchPrecedents()
     await fetchBilanData()
     if (isFrancaisIntegration.value) {
       await fetchAccompanyingActivities()
@@ -391,6 +507,9 @@ const resetForm = () => {
   homeVisitsText.value             = ''
   objectivesText.value             = ''
   accompanyingActivities.value     = []
+  fige.value                       = false
+  raisonGel.value                  = ''
+  saveError.value                  = ''
 }
 
 // ── Fetch données bilan existant ──────────────────────────────────────────────
@@ -416,6 +535,8 @@ const fetchBilanData = async () => {
         individualAccompanyingText.value = data.individualAccompanyingText  || ''
         homeVisitsText.value             = data.homeVisitsText              || ''
         objectivesText.value             = data.objectivesText              || ''
+        fige.value                       = !!data.fige
+        raisonGel.value                  = data.raisonGel || ''
       }
     }
   } catch (e) {
@@ -450,11 +571,18 @@ const fetchAccompanyingActivities = async () => {
 
 // ── Sauvegarde ────────────────────────────────────────────────────────────────
 const saveBilan = async () => {
+  if (fige.value) return
+  saveError.value = ''
+  if (depassements.value.length) {
+    saveError.value = 'Bilan non enregistré, texte trop long : ' + depassements.value
+      .map(d => `« ${nomRubrique(d.champ)} » ${d.n}/${d.max} caractères`).join(', ') + '.'
+    return
+  }
   isSaving.value = true
 
   const userId = props.stagiaireData?.id || props.stagiaireData?.stagiaireId
   if (!userId) {
-    alert('Erreur : identifiant du participant introuvable.')
+    alert('Erreur : identifiant du/de la participant·e introuvable.')
     isSaving.value = false
     return
   }
@@ -463,14 +591,14 @@ const saveBilan = async () => {
     stagiaireId:                 String(userId),
     year:                        parseInt(props.periodInfo.year),
     quarter:                     String(props.periodInfo.quarter),
-    evaluationText:              bilanText.value                  || '',
-    followUpActions:             followUpActions.value            || '',
+    evaluationText:              nettoyer(bilanText.value),
+    followUpActions:             nettoyer(followUpActions.value),
     selectedWorkshops:           [],
-    socialInsertionText:         socialInsertionText.value        || '',
-    digitalSkillsText:           digitalSkillsText.value          || '',
-    individualAccompanyingText:  individualAccompanyingText.value || '',
-    homeVisitsText:              homeVisitsText.value             || '',
-    objectivesText:              objectivesText.value             || '',
+    socialInsertionText:         nettoyer(socialInsertionText.value),
+    digitalSkillsText:           nettoyer(digitalSkillsText.value),
+    individualAccompanyingText:  nettoyer(individualAccompanyingText.value),
+    homeVisitsText:              nettoyer(homeVisitsText.value),
+    objectivesText:              nettoyer(objectivesText.value),
     globalRate:                  parseFloat(props.stagiaireData?.globalRate || 0),
   }
 
@@ -481,14 +609,20 @@ const saveBilan = async () => {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body:    JSON.stringify(payload),
     })
-    if (!res.ok) throw new Error(await res.text())
+    if (!res.ok) {
+      saveError.value = `Bilan non enregistré : ${await readApiError(res)}`
+      return
+    }
     emit('bilan-saved', payload)
     closeModal()
   } catch (e) {
     console.error('Erreur BDD:', e)
-    alert('Erreur serveur : ' + e.message)
+    saveError.value = 'Bilan non enregistré : connexion au serveur impossible. Réessayez.'
   } finally {
     isSaving.value = false
   }
 }
 </script>
+<style scoped>
+.bilan-precedent { white-space: pre-line; }
+</style>

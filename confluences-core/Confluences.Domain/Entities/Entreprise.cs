@@ -39,6 +39,11 @@ namespace Confluences.Domain.Entities
 
         public DateTime? DateCreation { get; set; }
 
+        // « Mis à jour le … par … » affiché sur la fiche.
+        public DateTime? UpdatedAt { get; set; }
+        [StringLength(200)]
+        public string? UpdatedByName { get; set; }
+
         public int? TypeEntrepriseId { get; set; }
         [ForeignKey(nameof(TypeEntrepriseId))]
         public virtual TypeEntreprise? TypeEntreprise { get; set; }

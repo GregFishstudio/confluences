@@ -133,7 +133,8 @@ export const actions = {
   createStage({ commit, dispatch }, stage) {
     return StageService.postStage(stage)
       .then(response => {
-        commit('ADD_STAGE', stage)
+        // Fiche renvoyée par l'API (avec son identifiant) — l'API renvoie la fiche existante
+        // en cas de double envoi, sans créer de doublon.
         commit('SET_STAGE', response.data)
         const notification = {
           type: 'success',

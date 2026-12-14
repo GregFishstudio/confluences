@@ -45,5 +45,20 @@ namespace Api.Controllers
 
             return Ok(history);
         }
+
+        // DELETE: api/FieldChangeHistories/12
+        // Supprime une entrée saisie par erreur. L'historique des Inscriptions (candidatures) reste
+        // intouchable : il n'est pas stocké ici (CandidatureStatutChanges), et les entrées liées
+        // aux candidatures sont refusées par sécurité.
+        [HttpDelete("{id}")]
+        public async Task<IActionResult> DeleteEntry(int id)
+        {
+            var h = await _context.FieldChangeHistories.FindAsync(id);
+            if (h == null) return NotFound();
+            if (h.EntityType.StartsWith("Candidature")) return BadRequest("L'historique des inscriptions est conservé.");
+            _context.FieldChangeHistories.Remove(h);
+            await _context.SaveChangesAsync();
+            return NoContent();
+        }
     }
 }

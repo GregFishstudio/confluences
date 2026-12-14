@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Confluences.Domain.Entities;
 using Confluences.Persistence;
+using Api.Utility;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -76,7 +77,9 @@ namespace Api.Controllers
 
             if (user.SessionStudents.Count() > 0)
             {
-                DateTime dateStartMax = user.SessionStudents.Max(s => s.Session.DateStart);
+                // Session en cours (une inscription d'avance dans la suivante ne la remplace pas).
+                var selecteur = await SessionEnCours.ChargerAsync(_context);
+                DateTime dateStartMax = selecteur.Choisir(user.SessionStudents.Select(s => s.Session)).DateStart;
                 user.SessionStudents = user.SessionStudents.Where(s => s.Session.DateStart == dateStartMax).ToList();
                 foreach (var item in user.SessionStudents)
                 {
@@ -150,7 +153,9 @@ namespace Api.Controllers
 
             if (user.SessionStudents.Count() > 0)
             {
-                DateTime dateStartMax = user.SessionStudents.Max(s => s.Session.DateStart);
+                // Session en cours (une inscription d'avance dans la suivante ne la remplace pas).
+                var selecteur = await SessionEnCours.ChargerAsync(_context);
+                DateTime dateStartMax = selecteur.Choisir(user.SessionStudents.Select(s => s.Session)).DateStart;
                 user.SessionStudents = user.SessionStudents.Where(s => s.Session.DateStart == dateStartMax).ToList();
                 foreach (var item in user.SessionStudents)
                 {

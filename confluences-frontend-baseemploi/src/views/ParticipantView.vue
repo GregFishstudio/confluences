@@ -49,9 +49,10 @@
             <v-select
               v-model="filterActif"
               :items="[
-                { title: 'Tous', value: 'all' },
-                { title: 'En session', value: 'actif' },
-                { title: 'Hors session', value: 'inactif' },
+                { title: 'Tous sauf archives', value: 'sans_archives' },
+                { title: 'En session (en cours ou à venir)', value: 'actif' },
+                { title: 'Archives (session terminée)', value: 'archives' },
+                { title: 'Tous, archives comprises', value: 'all' },
               ]"
               label="Statut session"
               variant="outlined" density="compact" hide-details
@@ -126,7 +127,10 @@
         <!-- Session -->
         <template #item.currentSessionYear="{ item }">
           <div class="text-caption">
-            <v-chip v-if="isActif(item)" size="small" color="success" label variant="tonal">
+            <v-chip v-if="item.isArchived" size="small" color="grey" label variant="tonal" prepend-icon="mdi-archive-outline">
+              Archivé·e · S{{ item.currentSessionNumber }} — {{ item.currentSessionYear }}
+            </v-chip>
+            <v-chip v-else-if="isActif(item)" size="small" color="success" label variant="tonal">
               S{{ item.currentSessionNumber }} — {{ item.currentSessionYear }}
             </v-chip>
             <span v-else class="text-grey">—</span>
@@ -170,7 +174,8 @@ const search              = ref('')
 const filterNiveau        = ref(null)
 const filterSessionNumber = ref(null)
 const filterYear          = ref(null)
-const filterActif         = ref('all')
+// Dossiers archivés (dernière session terminée, non reconduit·e) masqués par défaut.
+const filterActif         = ref('sans_archives')
 const filterDomainesBenevolat = ref([])
 const sortMode            = ref('nom')
 const page                = ref(1)
@@ -208,7 +213,7 @@ const yearOptions = computed(() => {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const isActif = (user) =>
-  !!user.currentSessionNumber && !!user.currentSessionYear
+  !!user.currentSessionNumber && !!user.currentSessionYear && !user.isArchived
 
 // ─── Filtrage ─────────────────────────────────────────────────────────────────
 const filteredUsers = computed(() => {
@@ -216,8 +221,10 @@ const filteredUsers = computed(() => {
 
   if (filterActif.value === 'actif') {
     list = list.filter(u => isActif(u))
-  } else if (filterActif.value === 'inactif') {
-    list = list.filter(u => !isActif(u))
+  } else if (filterActif.value === 'archives') {
+    list = list.filter(u => u.isArchived)
+  } else if (filterActif.value === 'sans_archives') {
+    list = list.filter(u => !u.isArchived)
   }
 
   if (filterSessionNumber.value) {

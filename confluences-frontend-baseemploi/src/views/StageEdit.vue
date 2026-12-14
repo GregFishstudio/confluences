@@ -22,18 +22,24 @@
             {{ localStage.typeAnnonce.libelle }}
           </v-chip>
         </div>
+        <MisAJour :le="localStage.updatedAt" :par="localStage.updatedByName" />
         <p class="text-body-2 text-medium-emphasis mb-0">
           Les champs marqués d'un <strong>*</strong> sont obligatoires.
         </p>
       </v-col>
     </v-row>
 
+    <!-- Rappel : pièces manquantes (contrat dès l'enregistrement ; attestation / rapport à la clôture) -->
+    <v-alert v-if="manquantes.length" type="warning" variant="tonal" density="compact" class="mb-4" icon="mdi-file-alert-outline">
+      Pièces manquantes : <b>{{ manquantes.join(', ') }}</b> — à joindre ci-dessous dans « Fichiers à joindre ».
+    </v-alert>
+
     <v-form ref="formStage" v-model="valid" lazy-validation>
 
       <v-card class="pa-4 mb-4 elevation-2 rounded-lg">
         <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center">
           <v-icon start color="primary">mdi-information-outline</v-icon>
-          Détails du Stage
+          Détails de l'expérience
         </v-card-title>
         <v-card-text>
           <v-row>
@@ -54,9 +60,12 @@
             <v-col cols="12" md="4">
               <v-text-field
                 v-model="localStage.nom"
-                :counter="30"
+                :counter="60"
                 :rules="nameRules"
-                label="Nom du stage (Optionnel)"
+                label="Intitulé (facultatif)"
+                placeholder="ex. Aide en cuisine — Table Suisse"
+                hint="Titre court affiché dans les listes. Laisser vide : le type d'activité et le métier servent d'intitulé."
+                persistent-hint
                 variant="outlined"
                 density="compact"
                 hide-details="auto"
@@ -81,7 +90,7 @@
               <v-autocomplete
                 v-model="localStage.createurId"
                 :items="usersList"
-                item-title="nom"
+                :item-title="nomComplet"
                 item-value="id"
                 label="Créateur-trice *"
                 :rules="requiredRule"
@@ -97,7 +106,7 @@
                 :items="typeAnnoncesList"
                 item-title="libelle"
                 item-value="typeAnnonceId"
-                label="Stage à annoncer (Optionnel)"
+                label="Annonce à l'AS"
                 clearable
                 variant="outlined"
                 density="compact"
@@ -111,7 +120,7 @@
       <v-card class="pa-4 mb-4 elevation-2 rounded-lg">
         <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center">
           <v-icon start color="primary">mdi-account-group-outline</v-icon>
-          Rôles et Organisation
+          Personnes et organisation
         </v-card-title>
         <v-card-text>
           <v-row>
@@ -147,14 +156,26 @@
               <v-autocomplete
                 v-model="localStage.stagiaireId"
                 :items="usersList"
-                item-title="nom"
+                :item-title="nomComplet"
                 item-value="id"
-                label="Stagiaire *"
+                label="Participant·e *"
                 :rules="requiredRule"
                 variant="outlined"
                 density="compact"
                 hide-details="auto"
               />
+            </v-col>
+            <!-- AS de la personne, repris automatiquement de sa fiche -->
+            <v-col cols="12">
+              <div class="as-box d-flex align-center flex-wrap ga-2">
+                <v-icon color="primary" size="small">mdi-card-account-phone-outline</v-icon>
+                <span class="text-caption text-medium-emphasis">AS de la personne :</span>
+                <template v-if="asParticipant.email">
+                  <b>{{ asParticipant.nom || asParticipant.email }}</b>
+                  <a :href="`mailto:${asParticipant.email}`" class="text-body-2">{{ asParticipant.email }}</a>
+                </template>
+                <span v-else class="text-body-2 text-orange-darken-2">non renseigné·e sur la fiche participant·e</span>
+              </div>
             </v-col>
           </v-row>
         </v-card-text>
@@ -163,7 +184,7 @@
       <v-card class="pa-6 mb-4 elevation-2 rounded-lg">
         <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center pl-0">
           <v-icon start color="primary">mdi-calendar-clock-outline</v-icon>
-          Période et Conditions
+          Période et conditions
         </v-card-title>
         <v-card-text class="pb-0">
           <v-row>
@@ -213,27 +234,28 @@
                 </v-col>
               </v-row>
 
-              <v-autocomplete
-                v-model="localStage.sessionId"
-                :items="sessionsList"
-                item-title="description"
-                item-value="sessionId"
-                label="Session (Optionnel)"
-                clearable
+              <v-select
+                v-model="localStage.sessionsKeys"
+                :items="sessionsOptionsList"
+                label="Session(s)"
+                multiple chips closable-chips
+                hint="Une même expérience peut couvrir plusieurs sessions (ex. S4 2026 et S1 2027)."
+                persistent-hint
                 variant="outlined"
                 density="compact"
-                class="mt-6 mb-6"
-                hide-details="auto"
+                class="mt-6 mb-4"
               />
-
-              <v-row>
-                <v-col cols="6">
-                  <v-checkbox v-model="localStage.repas" label="Repas" density="compact" hide-details />
-                </v-col>
-                <v-col cols="6">
-                  <v-checkbox v-model="localStage.trajets" label="Trajets" density="compact" hide-details />
-                </v-col>
-              </v-row>
+              <!-- Défraiement -->
+              <div class="defraiement-box">
+                <v-switch v-model="localStage.defraiementRequis" label="Défraiement requis" color="primary" density="compact" hide-details />
+                <template v-if="localStage.defraiementRequis">
+                  <div class="d-flex ga-4">
+                    <v-checkbox v-model="localStage.repas" label="Frais de repas" density="compact" hide-details />
+                    <v-checkbox v-model="localStage.trajets" label="Frais de transport" density="compact" hide-details />
+                  </div>
+                  <v-text-field v-model="localStage.defraiementPrecisions" label="Précisions (montant, qui paie…)" variant="outlined" density="compact" hide-details />
+                </template>
+              </div>
             </v-col>
 
             <v-col cols="12" md="8">
@@ -278,17 +300,9 @@
                 </v-col>
               </v-row>
 
-              <v-row class="mt-9">
-                <v-col cols="12" sm="4">
-                  <v-checkbox v-model="localStage.attestation" label="Attestation requise" density="compact" hide-details />
-                </v-col>
-                <v-col cols="12" sm="4">
-                  <v-checkbox v-model="localStage.rapport" label="Rapport de stage" density="compact" hide-details />
-                </v-col>
-                <v-col cols="12" sm="4">
-                  <v-checkbox v-model="localStage.hasContract" label="Contrat signé" density="compact" hide-details />
-                </v-col>
-              </v-row>
+              <div class="text-caption text-medium-emphasis mt-6">
+                Contrat signé, attestation et rapport : voir « Fichiers à joindre » en bas de page.
+              </div>
             </v-col>
           </v-row>
         </v-card-text>
@@ -297,11 +311,13 @@
       <v-card class="pa-4 mb-4 elevation-2 rounded-lg">
         <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center">
           <v-icon start color="primary">mdi-note-text-outline</v-icon>
-          Notes et Suivi
+          Notes et suivi
         </v-card-title>
+        <div class="text-caption text-medium-emphasis px-4">Chaque modification est conservée (date et autrice) : <v-icon size="14">mdi-history</v-icon> pour consulter les versions précédentes.</div>
         <v-card-text>
           <v-row>
             <v-col cols="12" md="6">
+              <div class="d-flex justify-end mb-n2"><FieldHistoryDialog v-if="localStage.stageId" entity-type="Stage" :entity-id="String(localStage.stageId)" field-name="Remarque" label="Remarques générales — versions précédentes" long-text /></div>
               <v-textarea
                 v-model="localStage.remarque"
                 label="Remarques générales"
@@ -314,9 +330,10 @@
             </v-col>
 
             <v-col cols="12" md="6">
+              <div class="d-flex justify-end mb-n2"><FieldHistoryDialog v-if="localStage.stageId" entity-type="Stage" :entity-id="String(localStage.stageId)" field-name="Bilan" label="Bilan — versions précédentes" long-text /></div>
               <v-textarea
                 v-model="localStage.bilan"
-                label="Bilan du stage"
+                label="Bilan de l'expérience"
                 variant="outlined"
                 auto-grow
                 counter
@@ -328,6 +345,7 @@
 
           <v-row>
             <v-col>
+              <div class="d-flex justify-end mb-n2"><FieldHistoryDialog v-if="localStage.stageId" entity-type="Stage" :entity-id="String(localStage.stageId)" field-name="ActionSuivi" label="Suivi — versions précédentes" long-text /></div>
               <v-textarea
                 v-model="localStage.actionSuivi"
                 label="Suivi (Actions futures)"
@@ -367,6 +385,7 @@
             variant="flat"
             min-width="130"
             @click="submit"
+            :loading="saving"
             prepend-icon="mdi-content-save-outline"
           >
             Sauvegarder
@@ -397,6 +416,10 @@ import { retourOuListe } from '@/composables/useListMemory'
 import { useStore } from 'vuex';
 import DeleteStage from '@/components/DeleteStage.vue'
 import StageFileList from '@/components/StageFileList.vue'
+import FieldHistoryDialog from '@/components/FieldHistoryDialog.vue'
+import MisAJour from '@/components/MisAJour.vue'
+import { piecesManquantes, sessionsOptions, estTerminee } from '@/utils/experiences'
+import { useAssistantsSociaux, asParEmail, nomAS } from '@/utils/assistantsSociaux'
 import moment from 'moment'
 import API_BASE, {apiFetch} from '@/services/api'
 
@@ -424,8 +447,20 @@ const menuFin = ref(false)
 
 /* Validation Rules */
 const nameRules = [
-  v => !v || v.length <= 30 || 'Max 30 caractères'
+  v => !v || v.length <= 60 || 'Max 60 caractères'
 ]
+const nomComplet = (u) => [u?.prenom, u?.nom].filter(Boolean).join(' ') || u?.userName || ''
+const saving = ref(false)
+const manquantes = computed(() => localStage.value.stageId ? piecesManquantes(localStage.value) : [])
+const sessionsOptionsList = computed(() => sessionsOptions(localStage.value.sessionsKeys))
+useAssistantsSociaux()
+// AS de la personne, d'après sa fiche (nom retrouvé dans le carnet des AS).
+const asParticipant = computed(() => {
+  const u = usersList.value.find(x => x.id === localStage.value.stagiaireId)
+  const email = u?.assistantSocialEmail || localStage.value.stagiaire?.assistantSocialEmail || null
+  const a = asParEmail(email)
+  return { email, nom: a ? nomAS(a) : null }
+})
 
 const horaireRules = [
   v => !v || v.length <= 11 || 'Max 11 caractères (ex: 08:00-12:00)'
@@ -445,7 +480,6 @@ const typeAnnoncesList = computed(() => store.state.typeAnnonce?.typeAnnonces ||
 const typeMetiersList = computed(() => store.state.typeMetier?.typeMetiers || [])
 const typeIntershipActivitiesList = computed(() => store.state.typeIntershipActivity?.typeIntershipActivities || [])
 const usersList = computed(() => store.state.user?.users || [])
-const sessionsList = computed(() => store.state.session?.sessions || [])
 
 const isAnnonce = computed(() => localStage.value.typeAnnonce?.libelle === 'Annoncé')
 
@@ -505,18 +539,28 @@ const downloadBilan = async (id) => {
 
 async function submit() {
   const { valid: formValid } = await formStage.value.validate();
-
-  if (formValid) {
-    // On envoie la COPIE LOCALE (localStage) au lieu de la prop
-    store
-      .dispatch('stage/editStage', localStage.value)
-      .then(() => {
-        retourOuListe(router, 'Stages');
-      })
-      .catch((error) => {
-        console.error("Erreur de sauvegarde du stage:", error);
-      })
-  }
+  if (!formValid || saving.value) return
+  saving.value = true
+  // Envoi des seuls champs de l'expérience (pas des fichiers ni des objets liés).
+  // eslint-disable-next-line no-unused-vars
+  const { stageFiles, stagiaire, entreprise, typeMetier, typeStage, typeAnnonce, typeIntershipActivity, session, createur, ...donnees } = localStage.value
+  store
+    .dispatch('stage/editStage', { ...donnees, nom: donnees.nom || null, sessionsKeys: donnees.sessionsKeys || [] })
+    .then(() => {
+      // Rappel des pièces manquantes (contrat ; attestation / rapport à la clôture).
+      const m = piecesManquantes(localStage.value)
+      if (m.length) {
+        store.dispatch('notification/add', {
+          type: 'warning',
+          message: `${estTerminee(localStage.value) ? 'Expérience terminée' : 'Rappel'} : il manque ${m.join(', ').toLowerCase()}.`,
+        })
+      }
+      retourOuListe(router, 'Stages');
+    })
+    .catch((error) => {
+      console.error("Erreur de sauvegarde du stage:", error);
+    })
+    .finally(() => { saving.value = false })
 }
 </script>
 
@@ -524,6 +568,8 @@ async function submit() {
 .stage-edit-container {
     padding-bottom: 80px;
 }
+.as-box { border: 1px dashed #90CAF9; border-radius: 8px; padding: 6px 12px; background: #F5FAFF; }
+.defraiement-box { border: 1px solid #E0E0E0; border-radius: 8px; padding: 4px 12px 10px; }
 
 .action-bar-fixed {
   position: fixed;

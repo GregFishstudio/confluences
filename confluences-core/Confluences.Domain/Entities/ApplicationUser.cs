@@ -122,11 +122,22 @@ namespace Confluences.Domain.Entities
         // --- Fiche participant : fin de session ---
         public string? NiveauDebutContrat { get; set; }
         public string? NiveauFinContrat { get; set; }
+        // Niveau de français à l'entrée chez Confluences, figé une fois saisi (les niveaux de fin
+        // de session restent dans StagiaireNiveaux / les bilans).
+        [StringLength(20)]
+        public string? NiveauInitial { get; set; }
+        // Rubrique CV de la fiche (les fichiers sont des ParticipantFile de catégorie "CV").
+        public string? CvRemarques { get; set; }
+        public DateTime? CvMisAJourLe { get; set; }
         public DateTime? ProfilUpdatedAt { get; set; }
         // Nom "à plat" (pas de navigation FK vers soi-même) de la formatrice ayant fait la
         // dernière modification du bloc "Suivi formatrices" — évite un self-join pour un simple
         // affichage "mis à jour le ... par ...".
         public string? ProfilUpdatedByName { get; set; }
+        // Idem pour le bloc « Identité & contact » de la fiche (nom, coordonnées, adresse, AS…).
+        public DateTime? IdentiteUpdatedAt { get; set; }
+        [StringLength(200)]
+        public string? IdentiteUpdatedByName { get; set; }
 
         [InverseProperty(nameof(ParticipantFile.Student))]
         public virtual ICollection<ParticipantFile>? ParticipantFiles { get; set; }

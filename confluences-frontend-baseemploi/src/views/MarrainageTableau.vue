@@ -89,6 +89,10 @@
         Binômes
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ fBinomes.length }}</v-chip>
       </v-tab>
+      <v-tab value="dossiers" prepend-icon="mdi-file-alert-outline">
+        Casier et convention manquants
+        <v-chip size="x-small" class="ml-2" :color="dossiersIncomplets.length ? 'orange-darken-2' : undefined" variant="tonal">{{ dossiersIncomplets.length }}</v-chip>
+      </v-tab>
     </v-tabs>
 
     <div v-if="loading && !loaded" class="text-center pa-12"><v-progress-circular indeterminate color="primary" /></div>
@@ -164,6 +168,12 @@
                     <v-chip v-if="p.mesure" size="x-small" label variant="tonal" :color="p.mesure.color">{{ p.mesure.label }}</v-chip>
                     <span v-if="identite(p)">{{ identite(p) }}</span>
                     <v-chip v-if="p.besoin === 'a_verifier'" size="x-small" color="orange" variant="tonal" label>À vérifier</v-chip>
+                    <!-- Ancien marrainage interrompu : la personne reste « à trouver » tant que sa
+                         fiche indique qu'elle souhaite un marrainage. -->
+                    <v-chip
+                      v-if="interrompus[p.id]" size="x-small" color="deep-orange" variant="flat" label
+                      :title="`Marrainage avec ${interrompus[p.id].marraine} interrompu${interrompus[p.id].fin ? ' en ' + formatMoisAnnee(interrompus[p.id].fin) : ''}${interrompus[p.id].raison ? ' — ' + interrompus[p.id].raison : ''}. Toujours listé·e car sa fiche indique « souhaite un marrainage ».`"
+                    >Ancien marrainage interrompu</v-chip>
                     <span v-if="p.souhaitGenreLabel" class="text-blue-grey">{{ p.souhaitGenreLabel }}</span>
                   </div>
                 </div>
@@ -294,6 +304,49 @@
           </v-data-table>
         </v-card>
       </v-window-item>
+
+      <!-- ──────── CASIER ET CONVENTIONS ──────── -->
+      <!-- Marraines/parrains en binôme ou disponibles : extrait de casier et convention de leur
+           côté ; filleul·e·s en binôme : leur propre convention (deux conventions distinctes). -->
+      <v-window-item value="dossiers">
+        <v-card class="elevation-1" rounded="lg">
+          <div class="pa-3 text-caption text-grey">
+            Pièces lues dans les documents des fiches : « Extrait de casier judiciaire » et « Convention / Charte » sur la fiche du parrain / de la marraine,
+            « Convention » sur la fiche du/de la filleul·e (ou case « convention du/de la filleul·e signée » de la relation).
+          </div>
+          <v-data-table
+            :headers="dossierHeaders" :items="dossiersIncomplets" :items-per-page="50" density="comfortable" hover
+            no-data-text="Tous les dossiers sont complets."
+            @click:row="(_, { item }) => item.type === 'marraine' ? goMarraine(item.id) : goParticipant(item.id)"
+          >
+            <template #item.nom="{ item }">
+              <span class="font-weight-medium">{{ item.nom }}</span>
+              <div class="text-caption text-grey">{{ item.type === 'marraine' ? 'Parrain / marraine' : 'Filleul·e' }}<span v-if="item.binome"> · binôme avec {{ item.binome }}</span></div>
+            </template>
+            <template #item.casier="{ item }">
+              <template v-if="item.type === 'marraine'">
+                <v-chip v-if="!item.casier" size="x-small" color="red" variant="flat">Casier manquant</v-chip>
+                <v-icon v-else size="small" color="success">mdi-check</v-icon>
+              </template>
+              <span v-else class="text-grey">—</span>
+            </template>
+            <template #item.conventionMarraine="{ item }">
+              <template v-if="item.type === 'marraine'">
+                <v-chip v-if="!item.convention" size="x-small" color="orange-darken-2" variant="flat">Convention parrain/marraine manquante</v-chip>
+                <v-icon v-else size="small" color="success">mdi-check</v-icon>
+              </template>
+              <span v-else class="text-grey">—</span>
+            </template>
+            <template #item.conventionFilleul="{ item }">
+              <template v-if="item.type === 'filleul'">
+                <v-chip v-if="!item.convention" size="x-small" color="orange-darken-2" variant="flat">Convention filleul·e manquante</v-chip>
+                <v-icon v-else size="small" color="success">mdi-check</v-icon>
+              </template>
+              <span v-else class="text-grey">—</span>
+            </template>
+          </v-data-table>
+        </v-card>
+      </v-window-item>
     </v-window>
 
     <!-- ════════ Dialogue : suivi d'un binôme ════════ -->
@@ -329,6 +382,18 @@
                   v-model="relForm.raison" :items="raisons" label="Pourquoi ?" variant="outlined" density="compact"
                   hint="Choisir une raison ou en saisir une nouvelle" persistent-hint
                 />
+              </v-col>
+              <v-col v-if="relForm.etat !== 'en_cours'" cols="12">
+                <v-select
+                  v-model="relForm.rupture" :items="RUPTURE_INITIATIVE" label="La fin de la relation vient…"
+                  variant="outlined" density="compact" clearable hide-details
+                />
+              </v-col>
+              <v-col cols="12" md="6">
+                <v-select v-model="relForm.annonce" :items="ANNONCE_AS" label="Annonce à l'AS" variant="outlined" density="compact" clearable hide-details />
+              </v-col>
+              <v-col cols="12" md="6" class="d-flex align-center">
+                <v-checkbox v-model="relForm.conventionFilleul" label="Convention du/de la filleul·e signée" density="compact" hide-details />
               </v-col>
               <v-col cols="12">
                 <v-textarea
@@ -411,7 +476,7 @@ import { useRouter } from 'vue-router'
 import moment from 'moment/min/moment-with-locales'
 import API_BASE, { apiFetch } from '@/services/api'
 import { useRegions, regionDeCommune } from '@/utils/regions'
-import { statutInfo } from '@/utils/marrainageStatut'
+import { statutInfo, ANNONCE_AS, RUPTURE_INITIATIVE } from '@/utils/marrainageStatut'
 import MoisAnneeField from '@/components/MoisAnneeField.vue'
 import { debutDuMois, formatMoisAnnee } from '@/utils/dates'
 import { useListMemory } from '@/composables/useListMemory'
@@ -451,7 +516,7 @@ const SANS_REGION = 'Sans région'
 // ─── État ─────────────────────────────────────────────────────────────────────
 const loading = ref(false)
 const loaded = ref(false)
-const raw = ref({ marraines: [], relations: [], participants: [] })
+const raw = ref({ marraines: [], relations: [], participants: [], dossiers: { marraines: [], filleuls: [] } })
 const raisons = ref([])
 const tab = ref('regions')
 const focus = ref(null)
@@ -556,6 +621,41 @@ const activeMarraineIds = computed(() => new Set(binomes.value.filter(b => b.act
 
 const aTrouver = computed(() => participants.value.filter(p =>
   (p.besoin === 'oui' || p.besoin === 'a_verifier') && !activeParticipantIds.value.has(p.id)))
+
+// Dernière relation interrompue (ou terminée) de chaque participant·e sans binôme en cours.
+const interrompus = computed(() => {
+  const out = {}
+  for (const b of binomes.value.filter(x => !x.actif).sort((a, c) => new Date(a.dateFin || 0) - new Date(c.dateFin || 0))) {
+    if (activeParticipantIds.value.has(b.participantId)) continue
+    out[b.participantId] = { marraine: b.marraineNom, fin: b.dateFin, raison: [b.raisonInactivite, b.ruptureInitiative ? `rupture : ${({ marraine: 'parrain/marraine', filleul: 'filleul·e', les_deux: 'les deux' })[b.ruptureInitiative]}` : null].filter(Boolean).join(' · ') }
+  }
+  return out
+})
+
+// ─── Casier et conventions manquants ───
+const dossierHeaders = [
+  { title: 'Personne', key: 'nom' },
+  { title: 'Extrait de casier', key: 'casier', sortable: false },
+  { title: 'Convention parrain / marraine', key: 'conventionMarraine', sortable: false },
+  { title: 'Convention filleul·e', key: 'conventionFilleul', sortable: false },
+]
+const dossiersIncomplets = computed(() => {
+  const dm = Object.fromEntries((raw.value.dossiers?.marraines || []).map(d => [d.id, d]))
+  const df = Object.fromEntries((raw.value.dossiers?.filleuls || []).map(d => [d.id, d]))
+  const actifs = binomes.value.filter(b => b.actif)
+  // Parrains / marraines concerné·e·s : en binôme ou disponibles.
+  const concernees = new Set([...actifs.map(b => b.marrainageId), ...disponibles.value.map(m => m.id)])
+  const lignesM = marraines.value.filter(m => concernees.has(m.id)).map(m => ({
+    key: `m${m.id}`, type: 'marraine', id: m.id, nom: `${m.prenom} ${m.nom}`,
+    binome: actifs.filter(b => b.marrainageId === m.id).map(b => b.filleul).join(', '),
+    casier: !!dm[m.id]?.casier, convention: !!dm[m.id]?.convention,
+  })).filter(l => !l.casier || !l.convention)
+  const lignesF = actifs.map(b => ({
+    key: `f${b.participantId}`, type: 'filleul', id: b.participantId, nom: b.filleul, binome: b.marraineNom,
+    convention: !!df[b.participantId]?.convention,
+  })).filter(l => !l.convention)
+  return [...lignesM, ...lignesF]
+})
 
 const disponibles = computed(() => marraines.value.filter(m =>
   STATUTS_DISPO.includes(m.statut) && !activeMarraineIds.value.has(m.id)))
@@ -756,6 +856,9 @@ function openRelation(b) {
     dateFin: b.dateFin ? b.dateFin.substring(0, 10) : null,
     raison: b.raisonInactivite || null,
     commentaire: b.commentaire || '',
+    rupture: b.ruptureInitiative || null,
+    annonce: b.statutAnnonceAS || null,
+    conventionFilleul: !!b.conventionFilleulSignee,
   }
 }
 
@@ -782,6 +885,9 @@ async function saveRelation() {
         actif,
         raisonInactivite: f.etat === 'interrompu' ? f.raison : null,
         commentaire: f.commentaire || '',
+        ruptureInitiative: actif ? '' : (f.rupture || ''),
+        statutAnnonceAS: f.annonce || '',
+        conventionFilleulSignee: !!f.conventionFilleul,
       }),
     })
     if (!res?.ok) { toast("Erreur lors de l'enregistrement", 'error'); return }
@@ -789,6 +895,8 @@ async function saveRelation() {
     Object.assign(rel, {
       dateDebut: f.dateDebut || null, dateFin: actif ? null : (f.dateFin || null), actif,
       raisonInactivite: f.etat === 'interrompu' ? f.raison : null, commentaire: f.commentaire || null,
+      ruptureInitiative: actif ? null : (f.rupture || null), statutAnnonceAS: f.annonce || null,
+      conventionFilleulSignee: !!f.conventionFilleul,
     })
     relDialog.value.open = false
     toast('Binôme mis à jour ✓')

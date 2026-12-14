@@ -68,12 +68,7 @@ namespace Api.Controllers
                 return NotFound();
             }
 
-            var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (comment.AuthorId != currentUserId)
-            {
-                return Forbid();
-            }
-
+            // Entrée saisie par erreur : supprimable par l'équipe (pas seulement par son auteur·e).
             _context.MarrainageComments.Remove(comment);
             await _context.SaveChangesAsync();
 

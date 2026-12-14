@@ -67,15 +67,14 @@ namespace Api.Controllers
             var inscrits = links.Where(l => l.Session!.SessionNumberId == number && l.Session.DateStart.Year == year).ToList();
             var inscritIds = inscrits.Select(l => l.StudentId!).ToHashSet();
 
-            // Session en préparation (aucun·e inscrit·e dans un groupe) : les participant·e·s
-            // actif·ve·s de la session précédente de ce groupe y sont reconduit·e·s par défaut
-            // (renouvelé·e·s), sauf si leur orientation dit autre chose (MIS RLS, sans solution...).
-            // Dès qu'un groupe a des inscrit·e·s, ce sont eux/elles qui font foi : personne n'est
-            // ajouté (sinon les personnes parties après la session précédente gonfleraient le total).
-            var groupesAvecInscrits = inscrits.Select(Groupe).ToHashSet();
+            // Reconduit·e·s : participant·e·s actif·ve·s de la session précédente pas encore inscrit·e·s
+            // ici, sauf si leur orientation dit autre chose (MIS RLS, sans solution...). Ils/elles
+            // restent dans la liste « à inscrire » tant qu'une décision n'est pas prise (inscrire, ou
+            // « Ne pas reconduire » = autre orientation) — auparavant ils/elles disparaissaient dès la
+            // première inscription du groupe, sans prévenir. Pour une session passée, le frontend
+            // ne les montre plus dès que le groupe a des inscrit·e·s (historique).
             var precedents = previous == null ? new List<SessionStudent>() : links
                 .Where(l => l.Session!.SessionNumberId == prevNumber && l.Session.DateStart.Year == prevYear)
-                .Where(l => !groupesAvecInscrits.Contains(GroupeDestination(l)))
                 .Where(l => !inscritIds.Contains(l.StudentId!))
                 .Where(l => l.Student!.DateFinParticipation == null && l.StatutBeneficiaire != Interrompu)
                 .GroupBy(l => l.StudentId).Select(g => g.First())
@@ -134,6 +133,7 @@ namespace Api.Controllers
                     c.Civilite,
                     c.Prenom,
                     c.Nom,
+                    c.DateNaissance,
                     c.Origine,
                     c.Mandant,
                     assistantSocialEmail = c.AssistantSocial?.Email,
@@ -141,6 +141,7 @@ namespace Api.Controllers
                     // Date de la saisie du statut actuel (date du contact AS pour les listes d'attente).
                     statutDepuis = c.StatutChanges?.Where(h => h.Statut == c.Statut).Max(h => (DateTime?)h.ChangedAt),
                     c.EvaluationNiveau,
+                    c.Priorite,
                     c.InscriptionConfirmee,
                     c.ContratMaori,
                 }),
@@ -159,105 +160,171 @@ namespace Api.Controllers
             if (dto.Number < 1 || dto.Number > 4) return BadRequest("Numéro de session invalide.");
             if (dto.Items == null || dto.Items.Count == 0) return BadRequest("Personne à inscrire.");
 
-            var sessionsCreees = 0;
-            var inscrits = 0;
+            var core = Core();
+            int sessionsCreees = 0, inscrits = 0, fichesCreees = 0;
+            // Personnes réellement inscrites : permet d'annuler l'inscription d'un clic (erreur).
+            var faits = new List<object>();
             foreach (var item in dto.Items)
             {
-                if (string.IsNullOrEmpty(item.StudentId)) continue;
-                var user = await _context.Users.FindAsync(item.StudentId);
-                if (user == null) return BadRequest("Participant·e introuvable.");
-                if (!await _context.SchoolClassRooms.AnyAsync(c => c.SchoolClassRoomId == item.SchoolClassRoomId))
-                    return BadRequest("Classe introuvable.");
-
-                // Déjà inscrit·e dans cette session (quelle que soit la classe) : on ne double pas.
-                var dejaInscrit = await _context.SessionStudents.AnyAsync(ss => ss.StudentId == item.StudentId
-                    && ss.Session!.SessionNumberId == dto.Number && ss.Session.DateStart.Year == dto.Year);
-                if (dejaInscrit) continue;
-
-                var session = await _context.Sessions.FirstOrDefaultAsync(s =>
-                    s.SessionNumberId == dto.Number && s.DateStart.Year == dto.Year && s.SchoolClassRoomId == item.SchoolClassRoomId);
-                if (session == null)
-                {
-                    var start = new DateTime(dto.Year, dto.Number, 1);
-                    session = new Session
-                    {
-                        DateStart = start,
-                        DateEnd = start.AddMonths(1),
-                        SessionNumberId = dto.Number,
-                        SchoolClassRoomId = item.SchoolClassRoomId,
-                    };
-                    _context.Sessions.Add(session);
-                    await _context.SaveChangesAsync();
-                    sessionsCreees++;
-                }
-
-                // Statut de départ : d'après le nombre de sessions déjà suivies.
-                var dejaSuivies = (await _context.SessionStudents
-                    .Where(ss => ss.StudentId == item.StudentId)
-                    .Select(ss => new { ss.Session!.DateStart.Year, ss.Session.SessionNumberId })
-                    .ToListAsync())
-                    .Where(x => x.Year < dto.Year || (x.Year == dto.Year && x.SessionNumberId < dto.Number))
-                    .Distinct()
-                    .Count();
-
-                _context.SessionStudents.Add(new SessionStudent
-                {
-                    SessionId = session.SessionId,
-                    StudentId = item.StudentId,
-                    StatutBeneficiaire = dejaSuivies > 0 ? $"Renouvelé-e {dejaSuivies}" : "Nouveau-elle",
-                });
-
-                // Session courante affichée sur la fiche participant (si plus récente).
-                if (user.CurrentSessionYear == null || dto.Year > user.CurrentSessionYear
-                    || (dto.Year == user.CurrentSessionYear && dto.Number > (user.CurrentSessionNumber ?? 0)))
-                {
-                    user.CurrentSessionYear = dto.Year;
-                    user.CurrentSessionNumber = dto.Number;
-                }
-
-                if (item.CandidatureId.HasValue)
-                {
-                    var candidature = await _context.Candidatures.FindAsync(item.CandidatureId.Value);
-                    if (candidature != null)
-                    {
-                        if (candidature.Statut != "Inscrit-e")
-                        {
-                            // Changement de statut daté et signé, comme depuis le formulaire.
-                            _context.CandidatureStatutChanges.Add(new CandidatureStatutChange
-                            {
-                                CandidatureId = candidature.CandidatureId,
-                                AncienStatut = candidature.Statut,
-                                Statut = "Inscrit-e",
-                                ChangedAt = DateTime.UtcNow,
-                                ChangedByUserId = User.FindFirstValue(ClaimTypes.NameIdentifier),
-                            });
-                        }
-                        candidature.Statut = "Inscrit-e";
-                        candidature.InscriptionConfirmee = true;
-                        if (candidature.ContratMaori) user.ContratMaori = true;
-                        candidature.ParticipantId = item.StudentId;
-                        candidature.UpdatedAt = DateTime.UtcNow;
-                    }
-                }
-
-                await _context.SaveChangesAsync();
+                if (string.IsNullOrEmpty(item.StudentId) && !item.CandidatureId.HasValue) continue;
+                var (r, erreur) = await core.InscrireUn(dto.Year, dto.Number, item.StudentId, item.SchoolClassRoomId, item.CandidatureId);
+                if (erreur != null) return BadRequest(erreur);
+                if (r!.FicheCreee) fichesCreees++;
+                if (r.SessionCreee) sessionsCreees++;
+                if (r.DejaInscrit) continue;
                 inscrits++;
+                faits.Add(new { sessionId = r.SessionId, studentId = r.StudentId, nom = r.Nom, prenom = r.Prenom });
             }
 
-            return Ok(new { inscrits, sessionsCreees });
+            return Ok(new { inscrits, sessionsCreees, fichesCreees, items = faits });
+        }
+
+        private InscriptionCore Core() => new(_context, User.FindFirstValue(ClaimTypes.NameIdentifier));
+
+        public const string NonReconduit = "Non reconduit·e";
+        private const string RenouvMis = "Renouv. de la MIS";
+
+        // POST: api/Inscriptions/reconduction
+        // Choix fait sur la fiche de présence pour la session suivante (demande de décembre 2026) :
+        //  - « reconduit »     : la personne est inscrite tout de suite dans le même groupe de la
+        //                        session suivante ;
+        //  - « reconduit_a2 »  : idem, dans le groupe F&I A2 (orientation « Passage en A2 ») ;
+        //  - « non_reconduit » : elle reste dans son groupe jusqu'à la fin de la session, puis son
+        //                        dossier passe dans les archives (aucune session à venir) ;
+        //  - vide              : choix annulé.
+        // La session en cours (groupe, fiche de présence) n'est jamais modifiée, hormis l'orientation.
+        [HttpPost("reconduction")]
+        public async Task<ActionResult<object>> Reconduction(ReconductionDto dto)
+        {
+            if (dto.Number < 1 || dto.Number > 4) return BadRequest("Session suivante invalide.");
+            var ss = await _context.SessionStudents
+                .Include(x => x.Session).ThenInclude(x => x!.SchoolClassRoom)
+                .SingleOrDefaultAsync(x => x.SessionId == dto.SessionId && x.StudentId == dto.StudentId);
+            if (ss?.Session == null) return NotFound("Inscription introuvable dans la session en cours.");
+            if (dto.Year < ss.Session.DateStart.Year || (dto.Year == ss.Session.DateStart.Year && dto.Number <= ss.Session.SessionNumberId))
+                return BadRequest("La session suivante doit être après la session en cours.");
+
+            var core = Core();
+            // Inscription déjà faite dans la session suivante (par un choix précédent ou à la main).
+            var suivante = await _context.SessionStudents
+                .Where(x => x.StudentId == dto.StudentId && x.Session!.SessionNumberId == dto.Number && x.Session.DateStart.Year == dto.Year)
+                .Select(x => (int?)x.SessionId).FirstOrDefaultAsync();
+
+            switch (dto.Decision)
+            {
+                case "reconduit":
+                case "reconduit_a2":
+                {
+                    var versA2 = dto.Decision == "reconduit_a2";
+                    if (versA2) ss.OrientationPreconisee = PassageA2;
+                    else if (!IsRenouvellement(ss.OrientationPreconisee) || ss.OrientationPreconisee == PassageA2)
+                        ss.OrientationPreconisee = RenouvMis;
+                    int? classe = versA2 ? await core.ClasseParNom("F&I A2") : ss.Session.SchoolClassRoomId;
+                    if (classe == null) return BadRequest("Classe de la session suivante introuvable.");
+                    // Choix changé (A1 ↔ A2) : la personne passe dans l'autre groupe de la session suivante.
+                    if (suivante != null)
+                    {
+                        var classeActuelle = await _context.Sessions.Where(x => x.SessionId == suivante.Value)
+                            .Select(x => x.SchoolClassRoomId).FirstAsync();
+                        if (classeActuelle != classe.Value)
+                        {
+                            await core.RetirerInscription(suivante.Value, dto.StudentId!);
+                            await _context.SaveChangesAsync();
+                            suivante = null;
+                        }
+                    }
+                    if (suivante == null)
+                    {
+                        var (_, erreur) = await core.InscrireUn(dto.Year, dto.Number, dto.StudentId, classe.Value, null);
+                        if (erreur != null) return BadRequest(erreur);
+                    }
+                    break;
+                }
+                case "non_reconduit":
+                    if (string.IsNullOrWhiteSpace(ss.OrientationPreconisee) || IsRenouvellement(ss.OrientationPreconisee))
+                        ss.OrientationPreconisee = NonReconduit;
+                    if (suivante != null) await core.RetirerInscription(suivante.Value, dto.StudentId!);
+                    break;
+                default:
+                    if (ss.OrientationPreconisee is RenouvMis or NonReconduit) ss.OrientationPreconisee = null;
+                    if (suivante != null) await core.RetirerInscription(suivante.Value, dto.StudentId!);
+                    break;
+            }
+            await _context.SaveChangesAsync();
+            return Ok(new { orientationPreconisee = ss.OrientationPreconisee });
+        }
+
+        // POST: api/Inscriptions/rattrapage  { year, number }
+        // Candidat·e·s au statut « Inscrit-e » pour cette session qui ne sont pas encore sur la
+        // fiche de présence (statut posé avant l'inscription automatique, essai qui avait échoué…) :
+        // inscrit·e·s maintenant. Appelé à l'ouverture de la fiche de présence d'une session en cours
+        // ou à venir. Renvoie les personnes ajoutées et celles qui ne peuvent pas l'être (et pourquoi).
+        [HttpPost("rattrapage")]
+        public async Task<ActionResult<object>> Rattrapage(RattrapageDto dto)
+        {
+            if (dto.Number < 1 || dto.Number > 4) return BadRequest("Numéro de session invalide.");
+            var cle = $"{dto.Year}-{dto.Number}";
+            var candidatures = await _context.Candidatures
+                .Where(c => c.Statut == InscriptionCore.StatutInscrit && c.SessionsVisees.Contains(cle))
+                .ToListAsync();
+            // Sessions déjà suivies par les personnes liées : une candidature déjà honorée (personne
+            // inscrite dans l'une de ses sessions visées) n'est pas réinscrite ailleurs.
+            var liees = candidatures.Where(c => !string.IsNullOrEmpty(c.ParticipantId)).Select(c => c.ParticipantId!).Distinct().ToList();
+            var sessionsSuivies = (await _context.SessionStudents.AsNoTracking()
+                    .Where(ss => liees.Contains(ss.StudentId))
+                    .Select(ss => new { ss.StudentId, ss.Session!.DateStart.Year, ss.Session.SessionNumberId })
+                    .ToListAsync())
+                .GroupBy(x => x.StudentId)
+                .ToDictionary(g => g.Key, g => g.Select(x => $"{x.Year}-{x.SessionNumberId}").ToHashSet());
+
+            var core = Core();
+            var ajoutes = new List<string>();
+            var problemes = new List<object>();
+            foreach (var c in candidatures)
+            {
+                if (!string.IsNullOrEmpty(c.ParticipantId) && sessionsSuivies.TryGetValue(c.ParticipantId, out var suivies)
+                    && c.SessionsVisees.Any(suivies.Contains)) continue;
+                // Candidature qui vise aussi une autre session, en cours : c'est celle-là qui compte.
+                if (await core.SessionDeLaCandidature(c) != (dto.Year, dto.Number)) continue;
+                var nom = $"{(c.Nom ?? "").Trim().ToUpperInvariant()} {c.Prenom}".Trim();
+                var (ok, message) = await core.InscrireCandidature(c, null);
+                if (ok) ajoutes.Add(nom);
+                else problemes.Add(new { candidatureId = c.CandidatureId, nom, message });
+            }
+            await _context.SaveChangesAsync();
+            return Ok(new { ajoutes, problemes });
+        }
+
+        public class RattrapageDto
+        {
+            public int Year { get; set; }
+            public int Number { get; set; }
         }
 
         // DELETE: api/Inscriptions/participants/12/abc-123
         // Retire une inscription faite par erreur (les présences déjà saisies ne sont pas touchées).
+        // La candidature passée à « Inscrit-e » par cette inscription reprend son statut d'avant :
+        // la personne revient dans la liste « à inscrire » de la session.
         [HttpDelete("participants/{sessionId}/{studentId}")]
         public async Task<IActionResult> Desinscrire(int sessionId, string studentId)
         {
-            var ss = await _context.SessionStudents.SingleOrDefaultAsync(x => x.SessionId == sessionId && x.StudentId == studentId);
-            if (ss == null) return NotFound();
-
-            _context.SessionStudents.Remove(ss);
+            if (!await Core().RetirerInscription(sessionId, studentId)) return NotFound();
             await _context.SaveChangesAsync();
             return NoContent();
+        }
+
+        // POST: api/Inscriptions/annuler  { items: [{ sessionId, studentId }] }
+        // Bouton « Annuler » proposé juste après une inscription : défait tout le lot.
+        [HttpPost("annuler")]
+        public async Task<ActionResult<object>> AnnulerInscriptions(AnnulationDto dto)
+        {
+            var retires = 0;
+            foreach (var it in dto.Items ?? new List<AnnulationItemDto>())
+            {
+                if (!string.IsNullOrEmpty(it.StudentId) && await Core().RetirerInscription(it.SessionId, it.StudentId)) retires++;
+            }
+            await _context.SaveChangesAsync();
+            return Ok(new { retires });
         }
 
         private static bool IsRenouvellement(string? orientation) =>
@@ -278,11 +345,11 @@ namespace Api.Controllers
 
         // Groupe d'une candidature : Télécours, ou F&I A1 / A2 d'après le niveau du statut
         // ("En attente A2 F&I" → F&I A2 ; F&I sans niveau précisé → F&I A1).
-        private static string GroupeCandidature(string? mesure, string? statut)
+        internal static string GroupeCandidature(string? mesure, string? statut)
         {
             if (mesure == "Télécours") return "telecours";
             if (mesure == "F&I" || mesure == "A1" || mesure == "A2")
-                return mesure == "A2" || System.Text.RegularExpressions.Regex.IsMatch(statut ?? "", @"A2") ? "fi_a2" : "fi_a1";
+                return mesure == "A2" || System.Text.RegularExpressions.Regex.IsMatch(statut ?? "", @"\bA2\b") ? "fi_a2" : "fi_a1";
             return "autre";
         }
 
@@ -425,6 +492,26 @@ namespace Api.Controllers
         public string? RaisonInterruptionMesure { get; set; }
     }
 
+    public class ReconductionDto
+    {
+        public int SessionId { get; set; }          // session en cours
+        public string? StudentId { get; set; }
+        public string? Decision { get; set; }       // "reconduit", "non_reconduit" ou vide
+        public int Year { get; set; }               // session suivante
+        public int Number { get; set; }
+    }
+
+    public class AnnulationDto
+    {
+        public List<AnnulationItemDto>? Items { get; set; }
+    }
+
+    public class AnnulationItemDto
+    {
+        public int SessionId { get; set; }
+        public string? StudentId { get; set; }
+    }
+
     public class InscriptionBatchDto
     {
         public int Year { get; set; }
@@ -434,7 +521,8 @@ namespace Api.Controllers
 
     public class InscriptionItemDto
     {
-        public string StudentId { get; set; } = string.Empty;
+        // Vide pour un·e candidat·e sans fiche : la fiche est alors créée depuis la candidature.
+        public string? StudentId { get; set; }
         public int SchoolClassRoomId { get; set; }
         // Candidature d'origine : passe à "Inscrit-e" une fois la personne inscrite.
         public int? CandidatureId { get; set; }

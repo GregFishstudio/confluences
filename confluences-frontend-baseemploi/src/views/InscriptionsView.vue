@@ -53,7 +53,15 @@
           <v-tabs v-model="groupe" class="px-4" color="primary">
             <v-tab v-for="g in GROUPES" :key="g.value" :value="g.value">
               {{ g.label }}
-              <v-chip size="x-small" class="ml-2" color="primary" variant="outlined">{{ groupTotal(g.value) }}</v-chip>
+              <v-chip size="x-small" class="ml-2" color="primary" variant="outlined" :title="`${groupCounts(g.value).inscrits} inscrit·e·s`">
+                {{ groupCounts(g.value).inscrits }}
+              </v-chip>
+              <v-chip
+                v-if="groupCounts(g.value).aInscrire" size="x-small" class="ml-1" color="deep-orange" variant="flat"
+                :title="`${groupCounts(g.value).aInscrire} à inscrire`"
+              >
+                +{{ groupCounts(g.value).aInscrire }}
+              </v-chip>
             </v-tab>
           </v-tabs>
         </v-card>
@@ -77,132 +85,200 @@
           </v-row>
           <v-divider />
 
-          <div v-if="!sessionLoading && !allRows.length" class="insc-empty-state">
+          <div v-if="!sessionLoading && !groupRows.inscrits.length && !groupRows.prevus.length" class="insc-empty-state">
             <v-icon size="40" color="grey-lighten-1">mdi-account-search-outline</v-icon>
             <div class="mt-2">Personne pour cette session dans ce groupe.</div>
             <div class="text-caption">Ajoutez un·e candidat·e, ou orientez des participant·e·s de la session précédente vers un renouvellement.</div>
           </div>
 
-          <template v-else-if="allRows.length">
-            <!-- Récap en tête de tableau : le total reste visible quelle que soit la longueur de la liste -->
+          <template v-else-if="groupRows.inscrits.length || groupRows.prevus.length">
+            <!-- Résumé : inscrit·e·s (dans la fiche de présence) et personnes encore à inscrire, séparément -->
             <div class="insc-recap">
               <div class="insc-recap-total">
                 <span class="n">{{ recap.total }}</span>
-                <span class="l">participant·e·s {{ recap.prevus ? 'prévu·e·s' : '' }}</span>
+                <span class="l">inscrit·e·s</span>
+              </div>
+              <div v-if="groupRows.prevus.length" class="insc-recap-total">
+                <span class="n text-deep-orange">{{ groupRows.prevus.length }}</span>
+                <span class="l">à inscrire</span>
               </div>
               <div class="insc-bar" role="img" :aria-label="recapAria">
-                <span v-for="s in recap.segments" :key="s.key" :style="{ width: `${s.pct}%`, background: s.color }" />
+                <span v-for="seg in recap.segments" :key="seg.key" :style="{ width: `${seg.pct}%`, background: seg.color }" />
               </div>
               <div class="insc-legend">
-                <span v-for="s in recap.legend" :key="s.key"><i :style="{ background: s.color }" /><b>{{ s.n }}</b> {{ s.label }}</span>
+                <span v-for="seg in recap.legend" :key="seg.key"><i :style="{ background: seg.color }" /><b>{{ seg.n }}</b> {{ seg.label }}</span>
               </div>
             </div>
+
             <div class="insc-scroll">
-              <table class="insc-table">
-                <thead>
-                  <tr>
-                    <th>Bénéficiaire</th>
-                    <th>Statut</th>
-                    <th>AS</th>
-                    <th>Niveau contrat</th>
-                    <th>Objectifs atteints</th>
-                    <th>Orientation préconisée</th>
-                    <th>Comm. AS</th>
-                    <th class="text-center">Contrat Maori</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="r in visibleInscrits" :key="r.key" class="clickable" tabindex="0"
-                    :class="{ 'is-muted': r.categorie === 'interrompu' }" :style="{ '--rail': RAIL[r.categorie] }"
-                    @click="openRow(r)" @keydown.enter="openRow(r)"
-                  >
-                    <td>
-                      <div class="insc-person">
-                        <div class="insc-initials">{{ initiales(r.prenom, r.nom) }}</div>
-                        <div>
-                          <div class="insc-name">{{ r.nom }} <span class="first">{{ r.prenom }}</span></div>
-                          <div class="insc-sub">{{ [r.origine, r.mandant].filter(Boolean).join(' · ') || '—' }}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <span class="insc-pill">{{ statutLabel(r) }}</span>
-                      <div v-if="r.dateFinParticipation" class="insc-sub">le {{ formatDate(r.dateFinParticipation) }}</div>
-                    </td>
-                    <td><span class="insc-sub" :class="{ 'insc-empty': !r.assistantSocialEmail }">{{ asDisplay(r.assistantSocialEmail) }}</span></td>
-                    <td class="insc-strong" style="white-space: nowrap">
-                      {{ r.niveauDebutContrat || '—' }} <span class="insc-empty">→</span> {{ r.niveauFinContrat || '—' }}
-                    </td>
-                    <td>
-                      <v-chip v-if="r.objectifsAtteints" size="x-small" :color="objectifsColor(r.objectifsAtteints)" variant="tonal">{{ r.objectifsAtteints }}</v-chip>
-                      <div v-if="r.objectifsCommentaire" class="insc-note quote mt-1">{{ r.objectifsCommentaire }}</div>
-                    </td>
-                    <td>
-                      <div class="text-primary insc-strong">{{ r.orientationPreconisee }}</div>
-                      <div v-if="r.orientationPrecisions" class="insc-note quote mt-1">{{ r.orientationPrecisions }}</div>
-                    </td>
-                    <td class="insc-sub">{{ r.communicationAS }}</td>
-                    <td class="text-center" @click.stop>
-                      <v-checkbox-btn
-                        :model-value="!!r.contratMaori" color="red" class="d-inline-flex" :title="r.contratMaori ? 'Contrat Maori reçu' : 'Contrat Maori non reçu'"
-                        @update:model-value="(v) => toggleContratMaori(r, v)"
-                      />
-                    </td>
-                  </tr>
+              <!-- ═══ Étape 1 : à inscrire ═══ -->
+              <section v-if="groupRows.prevus.length" class="insc-step insc-step--todo" aria-labelledby="step-todo">
+                <div class="insc-step-head">
+                  <span class="insc-step-num">1</span>
+                  <div class="flex-grow-1">
+                    <div id="step-todo" class="insc-step-title">À inscrire dans {{ sessionCourte }} · {{ groupRows.prevus.length }} personne{{ groupRows.prevus.length > 1 ? 's' : '' }}</div>
+                    <div class="insc-step-help">
+                      Prévu·e·s, mais <b>pas encore dans la fiche de présence</b>. Cochez les personnes à inscrire, vérifiez la classe,
+                      puis cliquez sur « Inscrire… » : un récapitulatif s'affiche avant de valider, et l'inscription peut être annulée juste après.
+                    </div>
+                  </div>
+                </div>
+                <div class="insc-step-toolbar">
+                  <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-checkbox-multiple-marked-outline" :disabled="!pretsVisibles.length" @click="selectionnerPrets">
+                    Cocher les prêt·e·s ({{ pretsVisibles.length }})
+                  </v-btn>
+                  <v-btn v-if="selectionCount" size="small" variant="text" @click="toutDecocher">Tout décocher</v-btn>
+                  <v-spacer />
+                  <v-btn color="primary" variant="flat" prepend-icon="mdi-account-check-outline" :disabled="!selectionCount" @click="ouvrirConfirmation">
+                    Inscrire la sélection ({{ selectionCount }})…
+                  </v-btn>
+                </div>
 
-                  <tr v-if="visiblePrevus.length" class="insc-section">
-                    <td colspan="8">
-                      <div class="d-flex align-center flex-wrap ga-2">
-                        <span>Pas encore inscrit·e·s dans cette session</span>
-                        <v-spacer />
-                        <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-account-check-outline" @click="openInscription">
-                          Inscrire dans la session…
+                <table class="insc-table">
+                  <thead>
+                    <tr>
+                      <th class="insc-col-check" />
+                      <th>Bénéficiaire</th>
+                      <th>Provenance</th>
+                      <th>Vérification</th>
+                      <th>Classe</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="r in visiblePrevus" :key="r.key" class="clickable" tabindex="0"
+                      :class="{ 'is-selected': selection[r.key] }" :style="{ '--rail': RAIL[r.categorie] }"
+                      @click="toggleSelection(r)" @keydown.enter="toggleSelection(r)" @keydown.space.prevent="toggleSelection(r)"
+                    >
+                      <td class="insc-col-check" @click.stop>
+                        <v-checkbox-btn
+                          :model-value="!!selection[r.key]" :disabled="verifs(r).bloquant" density="compact"
+                          :aria-label="`Sélectionner ${r.nom} ${r.prenom || ''}`" @update:model-value="v => setSelection(r, v)"
+                        />
+                      </td>
+                      <td>
+                        <div class="insc-person">
+                          <div class="insc-initials">{{ initiales(r.prenom, r.nom) }}</div>
+                          <div>
+                            <div class="insc-name">{{ r.civilite ? `${r.civilite} ` : '' }}{{ nomMaj(r.nom) }} <span class="first">{{ r.prenom }}</span></div>
+                            <div class="insc-sub">{{ [r.origine, r.mandant].filter(Boolean).join(' · ') || '—' }}</div>
+                            <div class="insc-sub" :class="{ 'insc-empty': !r.assistantSocialEmail }">AS : {{ asDisplay(r.assistantSocialEmail) }}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <template v-if="r.kind === 'renouvellement'">
+                          <span class="insc-pill">Reconduit·e</span>
+                          <div class="insc-sub">de S{{ previous?.number }} {{ previous?.year }}<span v-if="r.classe"> · {{ r.classe }}</span></div>
+                          <div class="insc-sub">Orientation : {{ r.orientationPreconisee || 'non saisie' }}</div>
+                        </template>
+                        <template v-else>
+                          <span class="insc-pill">Candidat·e</span>
+                          <div class="insc-sub">Candidature : {{ r.statut || '—' }}<span v-if="r.statutDepuis"> depuis le {{ formatDate(r.statutDepuis) }}</span></div>
+                          <div v-if="r.evaluationNiveau" class="insc-note">{{ r.evaluationNiveau }}</div>
+                          <PrioriteEtoiles :value="r.priorite" />
+                        </template>
+                      </td>
+                      <td>
+                        <div v-if="verifs(r).pret" class="insc-check ok"><v-icon size="16">mdi-check-circle</v-icon> Prêt·e</div>
+                        <div v-for="v in verifs(r).items" :key="v.text" class="insc-check" :class="v.niveau">
+                          <v-icon size="16">{{ v.niveau === 'bloquant' ? 'mdi-close-octagon' : v.niveau === 'attention' ? 'mdi-alert' : 'mdi-information-outline' }}</v-icon>
+                          {{ v.text }}
+                        </div>
+                      </td>
+                      <td @click.stop>
+                        <v-select
+                          :model-value="classeChoix[r.key]" :items="classeItems" item-title="title" item-value="value"
+                          placeholder="Choisir…" variant="outlined" density="compact" hide-details style="min-width: 150px"
+                          :aria-label="`Classe de ${r.nom}`" @update:model-value="v => { classeChoix[r.key] = v }"
+                        />
+                      </td>
+                      <td class="text-right" @click.stop>
+                        <v-btn
+                          v-if="r.kind === 'renouvellement'" size="small" variant="text" color="grey-darken-1" prepend-icon="mdi-account-arrow-right-outline"
+                          title="Choisir une autre orientation (MIS RLS, sans solution…) : la personne sort de cette liste" @click="openRow(r)"
+                        >
+                          Ne pas reconduire…
                         </v-btn>
-                      </div>
-                    </td>
-                  </tr>
-                  <tr
-                    v-for="r in visiblePrevus" :key="r.key" class="clickable" tabindex="0"
-                    :style="{ '--rail': RAIL[r.categorie] }"
-                    @click="openRow(r)" @keydown.enter="openRow(r)"
-                  >
-                    <td>
-                      <div class="insc-person">
-                        <div class="insc-initials">{{ initiales(r.prenom, r.nom) }}</div>
-                        <div>
-                          <div class="insc-name">{{ r.civilite ? `${r.civilite} ` : '' }}{{ r.nom }} <span class="first">{{ r.prenom }}</span></div>
-                          <div class="insc-sub">{{ [r.origine, r.mandant].filter(Boolean).join(' · ') || '—' }}</div>
+                        <v-btn v-else size="small" variant="text" color="primary" prepend-icon="mdi-file-account-outline" @click="openRow(r)">
+                          Candidature
+                        </v-btn>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </section>
+
+              <!-- ═══ Étape 2 : inscrit·e·s ═══ -->
+              <section class="insc-step" aria-labelledby="step-done">
+                <div class="insc-step-head">
+                  <span class="insc-step-num done"><v-icon size="16">mdi-check</v-icon></span>
+                  <div class="flex-grow-1">
+                    <div id="step-done" class="insc-step-title">Inscrit·e·s dans {{ sessionCourte }} · {{ groupRows.inscrits.length }}</div>
+                    <div class="insc-step-help">
+                      Dans la fiche de présence, Accomp. &amp; Ateliers et Bilans. Cliquez sur une ligne pour compléter le suivi,
+                      ou pour <b>annuler une inscription faite par erreur</b> (la personne revient alors dans « À inscrire »).
+                    </div>
+                  </div>
+                </div>
+                <div v-if="!groupRows.inscrits.length" class="insc-step-empty">Personne n'est encore inscrit·e dans ce groupe.</div>
+                <table v-else class="insc-table">
+                  <thead>
+                    <tr>
+                      <th>Bénéficiaire</th>
+                      <th>Statut</th>
+                      <th>AS</th>
+                      <th>Niveau contrat</th>
+                      <th>Objectifs atteints</th>
+                      <th>Orientation préconisée</th>
+                      <th>Comm. AS</th>
+                      <th class="text-center">Contrat Maori</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="r in visibleInscrits" :key="r.key" class="clickable" tabindex="0"
+                      :class="{ 'is-muted': r.categorie === 'interrompu', 'is-new': justeInscrits.has(r.studentId) }" :style="{ '--rail': RAIL[r.categorie] }"
+                      @click="openRow(r)" @keydown.enter="openRow(r)"
+                    >
+                      <td>
+                        <div class="insc-person">
+                          <div class="insc-initials">{{ initiales(r.prenom, r.nom) }}</div>
+                          <div>
+                            <div class="insc-name">{{ nomMaj(r.nom) }} <span class="first">{{ r.prenom }}</span></div>
+                            <div class="insc-sub">{{ [r.origine, r.mandant].filter(Boolean).join(' · ') || '—' }}<span v-if="r.classe"> · {{ r.classe }}</span></div>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td>
-                      <span class="insc-pill">{{ r.kind === 'renouvellement' ? statutLabel(r) : 'Nouveau·elle' }}</span>
-                      <div class="insc-sub">
-                        {{ r.kind === 'renouvellement' ? `reconduit·e depuis S${previous?.number} ${previous?.year}` : `Candidature : ${r.statut || '—'}` }}
-                      </div>
-                      <!-- Date de la saisie du statut de la candidature (date du contact AS) -->
-                      <div v-if="r.kind === 'candidat' && r.statutDepuis" class="insc-sub">depuis le {{ formatDate(r.statutDepuis) }}</div>
-                    </td>
-                    <td><span class="insc-sub" :class="{ 'insc-empty': !r.assistantSocialEmail }">{{ asDisplay(r.assistantSocialEmail) }}</span></td>
-                    <td class="insc-strong">
-                      <template v-if="r.kind === 'renouvellement'">{{ r.niveauFinContrat || '—' }}</template>
-                      <span v-else class="insc-note">{{ r.evaluationNiveau }}</span>
-                    </td>
-                    <td colspan="2">
-                      <span v-if="r.kind === 'renouvellement'" class="insc-sub">Orientation S{{ previous?.number }} : {{ r.orientationPreconisee || 'non saisie (renouvellement par défaut)' }}</span>
-                      <span v-else-if="r.inscriptionConfirmee" class="insc-sub text-success font-weight-bold">
-                        <v-icon size="x-small" color="success">mdi-check-circle</v-icon> Inscription confirmée
-                      </span>
-                    </td>
-                    <td />
-                    <td />
-                  </tr>
-
-                </tbody>
-              </table>
+                      </td>
+                      <td>
+                        <span class="insc-pill">{{ statutLabel(r) }}</span>
+                        <div v-if="r.dateFinParticipation" class="insc-sub">le {{ formatDate(r.dateFinParticipation) }}</div>
+                      </td>
+                      <td><span class="insc-sub" :class="{ 'insc-empty': !r.assistantSocialEmail }">{{ asDisplay(r.assistantSocialEmail) }}</span></td>
+                      <td class="insc-strong" style="white-space: nowrap">
+                        {{ r.niveauDebutContrat || '—' }} <span class="insc-empty">→</span> {{ r.niveauFinContrat || '—' }}
+                      </td>
+                      <td>
+                        <v-chip v-if="r.objectifsAtteints" size="x-small" :color="objectifsColor(r.objectifsAtteints)" variant="tonal">{{ r.objectifsAtteints }}</v-chip>
+                        <div v-if="r.objectifsCommentaire" class="insc-note quote mt-1">{{ r.objectifsCommentaire }}</div>
+                      </td>
+                      <td>
+                        <div class="text-primary insc-strong">{{ r.orientationPreconisee }}</div>
+                        <div v-if="r.orientationPrecisions" class="insc-note quote mt-1">{{ r.orientationPrecisions }}</div>
+                      </td>
+                      <td class="insc-sub">{{ r.communicationAS }}</td>
+                      <td class="text-center" @click.stop>
+                        <v-checkbox-btn
+                          :model-value="!!r.contratMaori" color="red" class="d-inline-flex" :title="r.contratMaori ? 'Contrat Maori reçu' : 'Contrat Maori non reçu'"
+                          @update:model-value="(v) => toggleContratMaori(r, v)"
+                        />
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </section>
             </div>
-
           </template>
         </v-card>
       </v-window-item>
@@ -217,13 +293,15 @@
     <v-dialog v-model="participantDialog" max-width="900" scrollable persistent @keydown.esc="attemptCloseParticipant">
       <v-card v-if="editing" rounded="lg">
         <v-card-title class="py-4">
-          {{ editing.nom }} {{ editing.prenom }}
+          {{ nomMaj(editing.nom) }} {{ editing.prenom }}
           <span class="text-body-2 text-grey ml-2">{{ editing.classe }} · {{ editingSessionLabel }}</span>
         </v-card-title>
         <v-divider />
         <v-card-text class="pt-4">
           <v-alert v-if="editing.kind === 'renouvellement'" type="info" variant="tonal" density="compact" class="mb-4">
-            Reconduit·e depuis la session précédente. Pour ne pas renouveler, choisissez une autre orientation ci-dessous (MIS RLS, sans solution…).
+            <b>Pas encore inscrit·e dans {{ sessionCourte }}.</b> Reconduit·e par défaut depuis la session précédente.
+            Pour <b>ne pas</b> la/le reconduire, choisissez une autre orientation ci-dessous (MIS RLS, sans solution…) puis Enregistrer :
+            elle/il sort de la liste « À inscrire ».
           </v-alert>
           <div class="text-subtitle-2 font-weight-bold mb-2 text-primary">Fiche participant</div>
           <v-row dense>
@@ -282,7 +360,7 @@
             v-if="editing.kind === 'inscrit'" variant="text" color="error" prepend-icon="mdi-account-remove-outline"
             @click="desinscrireDialog = true"
           >
-            Retirer de cette session
+            Annuler l'inscription
           </v-btn>
           <v-spacer />
           <v-btn variant="text" color="grey" @click="attemptCloseParticipant">Annuler</v-btn>
@@ -291,42 +369,42 @@
       </v-card>
     </v-dialog>
 
-    <!-- ─── Inscription réelle dans la session ─── -->
+    <!-- ─── Récapitulatif avant inscription : qui, dans quelle classe, avec quelles conséquences ─── -->
     <v-dialog v-model="inscriptionDialog" max-width="760" scrollable>
       <v-card rounded="lg">
-        <v-card-title class="py-4">Inscrire dans {{ selectedSession?.label }}</v-card-title>
+        <v-card-title class="py-4">Inscrire {{ aInscrire.length }} personne{{ aInscrire.length > 1 ? 's' : '' }} dans {{ selectedSession?.label }} ?</v-card-title>
         <v-divider />
         <v-card-text class="pt-4">
           <div class="text-body-2 mb-3">
-            Les personnes cochées sont inscrites dans la session : elles apparaissent ensuite dans la fiche de présence,
-            Accomp. &amp; Ateliers et Bilans &amp; attestations pour {{ selectedSession?.label }}.
+            Après validation, ces personnes apparaissent dans la fiche de présence, Accomp. &amp; Ateliers et Bilans &amp; attestations
+            pour {{ selectedSession?.label }}. Les candidatures concernées passent au statut « Inscrit-e ».
+            <b>Vous pourrez annuler juste après</b> si c'est une erreur.
           </div>
           <v-alert v-if="selectedSession?.planned" type="warning" variant="tonal" density="compact" class="mb-3">
             Cette session n'est pas encore dans le calendrier de formation : ajoutez-la dans « Calendrier de formation »
             pour que les jours de cours apparaissent dans la fiche de présence.
           </v-alert>
-          <div v-for="it in inscriptionItems" :key="it.key" class="d-flex align-center ga-3 py-1 inscription-item">
-            <v-checkbox-btn v-model="it.checked" :disabled="!it.studentId" density="compact" class="flex-grow-0" />
+          <div v-for="it in aInscrire" :key="it.key" class="d-flex align-start ga-3 py-2 inscription-item">
+            <v-icon :color="verifs(it.row).items.some(v => v.niveau === 'attention') ? 'orange-darken-2' : 'success'" class="mt-1">
+              {{ verifs(it.row).items.some(v => v.niveau === 'attention') ? 'mdi-alert' : 'mdi-account-check' }}
+            </v-icon>
             <div class="flex-grow-1">
-              <div class="font-weight-bold">{{ it.nom }} {{ it.prenom }}</div>
+              <div class="font-weight-bold">{{ nomMaj(it.row.nom) }} {{ it.row.prenom }} <span class="text-medium-emphasis font-weight-regular">→ {{ classeNom(it.classeId) }}</span></div>
               <div class="text-caption text-medium-emphasis">
-                {{ it.kind === 'renouvellement' ? statutLabel(it.row) : 'Nouveau·elle candidat·e' }}
-                <span v-if="!it.studentId" class="text-error"> — pas encore de fiche participant : liez-la dans la candidature</span>
+                {{ it.row.kind === 'renouvellement' ? `Reconduit·e de S${previous?.number} ${previous?.year}` : `Candidature : ${it.row.statut || '—'}` }}
+              </div>
+              <div v-for="v in verifs(it.row).items" :key="v.text" class="text-caption" :class="v.niveau === 'attention' ? 'text-orange-darken-3' : 'text-primary'">
+                {{ v.text }}
               </div>
             </div>
-            <v-select
-              v-model="it.classeId" :items="classeItems" item-title="title" item-value="value"
-              label="Classe" variant="outlined" density="compact" hide-details style="max-width: 200px"
-              :disabled="!it.studentId"
-            />
           </div>
           <v-alert v-if="inscriptionError" type="error" variant="tonal" density="compact" class="mt-3">{{ inscriptionError }}</v-alert>
         </v-card-text>
         <v-divider />
         <v-card-actions class="d-flex justify-end">
-          <v-btn variant="text" color="grey" @click="inscriptionDialog = false">Annuler</v-btn>
-          <v-btn color="primary" :loading="inscriptionSaving" :disabled="!inscriptionSelection.length" @click="confirmInscription">
-            Inscrire ({{ inscriptionSelection.length }})
+          <v-btn variant="text" color="grey" @click="inscriptionDialog = false">Retour</v-btn>
+          <v-btn color="primary" variant="flat" :loading="inscriptionSaving" :disabled="!aInscrire.length" @click="confirmInscription">
+            Confirmer l'inscription ({{ aInscrire.length }})
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -334,14 +412,16 @@
 
     <v-dialog v-model="desinscrireDialog" max-width="440">
       <v-card rounded="lg">
-        <v-card-title class="py-4">Retirer de {{ selectedSession?.label }} ?</v-card-title>
+        <v-card-title class="py-4">Annuler l'inscription dans {{ selectedSession?.label }} ?</v-card-title>
         <v-card-text>
-          {{ editing?.nom }} {{ editing?.prenom }} ne fera plus partie de cette session (fiche de présence, Accomp., Bilans).
-          Les présences déjà saisies sont conservées. Pour un arrêt en cours de session, utilisez plutôt une interruption.
+          {{ nomMaj(editing?.nom) }} {{ editing?.prenom }} ne fera plus partie de cette session (fiche de présence, Accomp., Bilans)
+          et revient dans la liste « À inscrire » ; sa candidature reprend son statut précédent.
+          Les présences déjà saisies sont conservées.
+          <div class="mt-2"><b>Arrêt en cours de session ?</b> Utilisez plutôt une interruption (date + raison) : l'historique est gardé.</div>
         </v-card-text>
         <v-card-actions class="d-flex justify-end">
           <v-btn variant="text" color="grey" @click="desinscrireDialog = false">Annuler</v-btn>
-          <v-btn color="error" :loading="participantSaving" @click="confirmDesinscription">Retirer</v-btn>
+          <v-btn color="error" :loading="participantSaving" @click="confirmDesinscription">Annuler l'inscription</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -354,7 +434,12 @@
 
     <CandidatureImportDialog v-model="importDialog" :assistants="assistants" :defaults="importDefaults" @imported="onImported" />
 
-    <v-snackbar v-model="snackbar" timeout="5000">{{ snackbarText }}</v-snackbar>
+    <v-snackbar v-model="snackbar" :timeout="annulation ? 20000 : 5000" multi-line>
+      {{ snackbarText }}
+      <template v-if="annulation" #actions>
+        <v-btn color="amber" variant="text" :loading="annulationEnCours" @click="annulerDerniereInscription">Annuler</v-btn>
+      </template>
+    </v-snackbar>
   </v-container>
 </template>
 
@@ -362,6 +447,7 @@
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { matchesSearch } from '@/utils/search'
 import moment from 'moment/min/moment-with-locales'
+import PrioriteEtoiles from "@/components/PrioriteEtoiles.vue"
 import API_BASE, { apiFetch } from '@/services/api'
 import '@/scss/inscriptions.css'
 import CandidaturesTab from '@/components/CandidaturesTab.vue'
@@ -374,13 +460,17 @@ import {
   asLabel, readApiError, sessionsDuGroupe, indexSessionCourante, isRenouvellement,
   categorieInscrit, statutDeduit, initiales,
 } from '@/utils/inscriptionOptions'
+import { nomMaj } from '@/utils/inscriptionOptions'
 
 // ─── Onglet principal : la rubrique s'ouvre toujours sur les candidat·e·s ─────
 const tab = ref('candidatures')
 
 const snackbar = ref(false)
 const snackbarText = ref('')
-const notify = (text) => { snackbarText.value = text; snackbar.value = true }
+// annulation : lot d'inscriptions que le bouton « Annuler » de la notification peut défaire.
+const annulation = ref(null)
+const annulationEnCours = ref(false)
+const notify = (text, lotAnnulable = null) => { snackbarText.value = text; annulation.value = lotAnnulable; snackbar.value = true }
 
 const formatDate = (d) => d ? moment(d).format('DD.MM.YYYY') : ''
 const objectifsColor = (o) => ({ oui: 'success', partiellement: 'orange', non: 'error' }[o] || 'grey')
@@ -454,25 +544,30 @@ function invalidateSessions() {
 }
 
 const current = computed(() => sessionData.value[selectedSession.value?.key] || null)
+const sessionCourte = computed(() => selectedSession.value ? `S${selectedSession.value.number} ${selectedSession.value.year}` : '')
+// Session terminée : les reconduit·e·s jamais inscrit·e·s ne sont plus proposé·e·s (historique).
+const sessionPassee = computed(() => !!selectedSession.value?.end && selectedSession.value.end < new Date())
 const previous = computed(() => current.value?.previous || null)
 
 const rowsOf = (data, g) => {
   if (!data) return { inscrits: [], prevus: [] }
   const byName = (a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr')
+  const inscrits = data.inscrits.filter(r => r.groupe === g).sort(byName)
+    .map(r => ({ ...r, kind: 'inscrit', key: `i-${r.studentId}`, categorie: categorieInscrit(r) }))
+  const masquerReconduits = sessionPassee.value && inscrits.length > 0
   return {
-    inscrits: data.inscrits.filter(r => r.groupe === g).sort(byName)
-      .map(r => ({ ...r, kind: 'inscrit', key: `i-${r.studentId}`, categorie: categorieInscrit(r) })),
+    inscrits,
     prevus: [
-      ...data.renouvellements.filter(r => r.groupe === g).sort(byName)
+      ...(masquerReconduits ? [] : data.renouvellements).filter(r => r.groupe === g).sort(byName)
         .map(r => ({ ...r, kind: 'renouvellement', key: `r-${r.studentId}`, categorie: 'renouvele' })),
-      ...data.candidats.filter(c => c.groupe === g).sort(byName)
+      // Candidat·e·s : les plus prioritaires (plus d'étoiles) d'abord.
+      ...data.candidats.filter(c => c.groupe === g).sort((a, b) => (b.priorite ?? -1) - (a.priorite ?? -1) || byName(a, b))
         .map(c => ({ ...c, kind: 'candidat', key: `c-${c.candidatureId}`, categorie: 'candidat' })),
     ],
   }
 }
 
 const groupRows = computed(() => rowsOf(current.value, groupe.value))
-const allRows = computed(() => [...groupRows.value.inscrits, ...groupRows.value.prevus])
 
 // Recherche tolérante (accents, espaces, petite faute) : chaque mot cherché doit se retrouver
 // dans l'un des champs de la ligne.
@@ -485,22 +580,22 @@ const visiblePrevus = computed(() => groupRows.value.prevus.filter(rowMatchesSea
 const statutLabel = (r) => r.statutBeneficiaire
   || (r.categorie === 'interrompu' ? 'Interrompu' : statutDeduit(r))
 
-// Total d'un groupe = inscrit·e·s actif·ve·s + prévu·e·s (renouvellements + candidat·e·s).
-const groupTotal = (g) => {
+// Compteurs d'un onglet de groupe : inscrit·e·s actif·ve·s, et personnes encore à inscrire.
+const groupCounts = (g) => {
   const { inscrits, prevus } = rowsOf(current.value, g)
-  return inscrits.filter(r => r.categorie !== 'interrompu').length + prevus.length
+  return { inscrits: inscrits.filter(r => r.categorie !== 'interrompu').length, aInscrire: prevus.length }
 }
 
+// Récap : uniquement les inscrit·e·s (ce qui est réellement dans la fiche de présence) ; les
+// personnes à inscrire sont comptées à part.
 const recap = computed(() => {
-  const { inscrits, prevus } = groupRows.value
+  const { inscrits } = groupRows.value
   const count = (cat) => inscrits.filter(r => r.categorie === cat).length
   const actifs = inscrits.filter(r => r.categorie !== 'interrompu')
   const parts = [
     { key: 'nouveau', label: 'nouveaux·elles', n: count('nouveau'), color: RAIL.nouveau },
     { key: 'renouvele', label: 'renouvelé·e·s', n: count('renouvele'), color: RAIL.renouvele },
     { key: 'autre', label: 'autre statut', n: count('autre'), color: RAIL.autre },
-    { key: 'prevu', label: 'reconduit·e·s de la session précédente', n: prevus.filter(r => r.kind === 'renouvellement').length, color: RAIL.renouvele },
-    { key: 'candidat', label: 'nouveaux·elles candidat·e·s', n: prevus.filter(r => r.kind === 'candidat').length, color: RAIL.candidat },
   ]
   const total = parts.reduce((n, p) => n + p.n, 0)
   const interrompus = count('interrompu')
@@ -510,7 +605,6 @@ const recap = computed(() => {
   if (nonRenouveles) legend.push({ key: 'nonrenouv', label: 'non renouvelé·e·s après cette session', n: nonRenouveles, color: 'transparent' })
   return {
     total,
-    prevus: prevus.length,
     segments: parts.filter(p => p.n).map(p => ({ ...p, pct: (p.n / Math.max(total, 1)) * 100 })),
     legend,
   }
@@ -645,10 +739,14 @@ async function saveParticipant() {
   }
 }
 
-// ─── Inscription réelle dans la session ───────────────────────────────────────
+// ─── Inscription dans la session ──────────────────────────────────────────────
+// 1. on coche les personnes de la liste « À inscrire » (rien n'est coché d'office) ;
+// 2. un récapitulatif montre qui va où, avec les points à vérifier ;
+// 3. après validation, la notification propose « Annuler » (défait tout le lot).
 const classes = ref([])
 const classeItems = computed(() => classes.value.map(c => ({ title: c.schoolClassRoomName, value: c.schoolClassRoomId })))
 const classeIdParNom = (nom) => classes.value.find(c => c.schoolClassRoomName === nom)?.schoolClassRoomId ?? null
+const classeNom = (id) => classes.value.find(c => c.schoolClassRoomId === id)?.schoolClassRoomName || '—'
 
 async function loadClasses() {
   const res = await apiFetch(`${API_BASE}/api/SchoolClassRooms`)
@@ -664,24 +762,59 @@ const classeParDefaut = (r) => {
   return classeIdParNom({ fi_a1: 'F&I A1', fi_a2: 'F&I A2', telecours: 'Télécours A1' }[r.groupe])
 }
 
+const selection = ref({})     // clé de ligne → cochée
+const classeChoix = ref({})   // clé de ligne → classe choisie
+
+// Classe proposée pour chaque ligne à inscrire (sans écraser un choix déjà fait).
+watch([() => groupRows.value.prevus, classes], () => {
+  for (const r of groupRows.value.prevus) {
+    if (classeChoix.value[r.key] == null) classeChoix.value[r.key] = classeParDefaut(r)
+  }
+}, { immediate: true })
+// Autre session ou autre groupe : on repart d'une sélection vide.
+watch([() => selectedSession.value?.key, groupe], () => { selection.value = {} })
+
+const studentIdDe = (r) => r.kind === 'renouvellement' ? r.studentId : r.participantId
+
+// Points à vérifier avant d'inscrire une personne. bloquant = impossible d'inscrire ;
+// attention = possible, mais à vérifier ; info = ce qui va se passer.
+function verifs(r) {
+  const items = []
+  if (!classeChoix.value[r.key]) items.push({ niveau: 'bloquant', text: 'Choisir la classe' })
+  if (r.kind === 'candidat') {
+    if (!r.nom?.trim()) items.push({ niveau: 'bloquant', text: 'Nom manquant dans la candidature' })
+    if (!r.inscriptionConfirmee) items.push({ niveau: 'attention', text: 'Inscription pas confirmée dans la candidature' })
+    if (!r.participantId && !r.dateNaissance) items.push({ niveau: 'attention', text: 'Sans date de naissance : vérifiez qu’elle/il n’a pas déjà une fiche (doublon)' })
+    if (!r.participantId) items.push({ niveau: 'info', text: 'Une fiche participant·e sera créée' })
+  } else if (!r.orientationPreconisee) {
+    items.push({ niveau: 'info', text: 'Orientation non saisie : reconduit·e par défaut' })
+  }
+  const bloquant = items.some(v => v.niveau === 'bloquant')
+  return { items, bloquant, pret: !bloquant && !items.some(v => v.niveau === 'attention') }
+}
+
+const setSelection = (r, v) => { selection.value = { ...selection.value, [r.key]: !!v && !verifs(r).bloquant } }
+const toggleSelection = (r) => setSelection(r, !selection.value[r.key])
+const pretsVisibles = computed(() => visiblePrevus.value.filter(r => verifs(r).pret))
+function selectionnerPrets() {
+  const next = { ...selection.value }
+  for (const r of pretsVisibles.value) next[r.key] = true
+  selection.value = next
+}
+const toutDecocher = () => { selection.value = {} }
+
+const aInscrire = computed(() => groupRows.value.prevus
+  .filter(r => selection.value[r.key] && !verifs(r).bloquant)
+  .map(r => ({ key: r.key, row: r, classeId: classeChoix.value[r.key] })))
+const selectionCount = computed(() => aInscrire.value.length)
+
 const inscriptionDialog = ref(false)
 const inscriptionSaving = ref(false)
 const inscriptionError = ref('')
-const inscriptionItems = ref([])
-const inscriptionSelection = computed(() => inscriptionItems.value.filter(it => it.checked && it.studentId && it.classeId))
+const justeInscrits = ref(new Set())
 
-async function openInscription() {
-  if (!classes.value.length) await loadClasses()
+function ouvrirConfirmation() {
   inscriptionError.value = ''
-  inscriptionItems.value = groupRows.value.prevus.map(r => {
-    const studentId = r.kind === 'renouvellement' ? r.studentId : r.participantId
-    return {
-      key: r.key, kind: r.kind, row: r, nom: r.nom, prenom: r.prenom, studentId,
-      candidatureId: r.kind === 'candidat' ? r.candidatureId : null,
-      classeId: classeParDefaut(r),
-      checked: !!studentId,
-    }
-  })
   inscriptionDialog.value = true
 }
 
@@ -695,20 +828,50 @@ async function confirmInscription() {
       body: JSON.stringify({
         year: s.year,
         number: s.number,
-        items: inscriptionSelection.value.map(it => ({
-          studentId: it.studentId, schoolClassRoomId: it.classeId, candidatureId: it.candidatureId,
+        items: aInscrire.value.map(it => ({
+          studentId: studentIdDe(it.row) || null,
+          schoolClassRoomId: it.classeId,
+          candidatureId: it.row.kind === 'candidat' ? it.row.candidatureId : null,
         })),
       }),
     })
-    if (!res) return
-    if (!res.ok) { inscriptionError.value = await readApiError(res); return }
-    const { inscrits } = await res.json()
+    if (!res) { inscriptionError.value = 'Session expirée : reconnectez-vous puis réessayez.'; return }
+    if (!res.ok) { inscriptionError.value = `Rien n'a été inscrit pour la personne en erreur : ${await readApiError(res)}`; invalidateSessions(); return }
+    const { inscrits, fichesCreees, items = [] } = await res.json()
     inscriptionDialog.value = false
-    notify(`${inscrits} personne(s) inscrite(s) dans ${s.label}.`)
+    selection.value = {}
+    justeInscrits.value = new Set(items.map(it => it.studentId))
+    const noms = items.map(it => `${nomMaj(it.nom)} ${it.prenom || ''}`.trim()).join(', ')
+    notify(
+      `${inscrits} personne(s) inscrite(s) dans ${s.label}${noms ? ` : ${noms}` : ''}.` + (fichesCreees ? ` ${fichesCreees} fiche(s) participant·e créée(s).` : ''),
+      items.length ? items.map(it => ({ sessionId: it.sessionId, studentId: it.studentId })) : null,
+    )
     invalidateSessions()
     candidaturesTab.value?.load()
   } finally {
     inscriptionSaving.value = false
+  }
+}
+
+async function annulerDerniereInscription() {
+  if (!annulation.value) return
+  annulationEnCours.value = true
+  try {
+    const res = await apiFetch(`${API_BASE}/api/Inscriptions/annuler`, {
+      method: 'POST',
+      body: JSON.stringify({ items: annulation.value }),
+    })
+    if (!res?.ok) {
+      notify(`L'annulation n'a pas abouti : ${res ? await readApiError(res) : 'session expirée'}. Annulez personne par personne (clic sur la ligne → Annuler l'inscription).`)
+      return
+    }
+    const { retires } = await res.json()
+    justeInscrits.value = new Set()
+    notify(`Inscription annulée : ${retires} personne(s) remise(s) dans « À inscrire ».`)
+    invalidateSessions()
+    candidaturesTab.value?.load()
+  } finally {
+    annulationEnCours.value = false
   }
 }
 
@@ -721,8 +884,9 @@ async function confirmDesinscription() {
     if (!res?.ok) { participantError.value = res ? await readApiError(res) : 'Erreur.'; return }
     desinscrireDialog.value = false
     closeParticipantDialog()
-    notify(`${editing.value.nom} ${editing.value.prenom} retiré·e de ${selectedSession.value?.label}.`)
+    notify(`Inscription de ${nomMaj(editing.value.nom)} ${editing.value.prenom} annulée : elle/il est de nouveau dans « À inscrire ».`)
     invalidateSessions()
+    candidaturesTab.value?.load()
   } finally {
     participantSaving.value = false
   }
@@ -730,6 +894,7 @@ async function confirmDesinscription() {
 
 onMounted(async () => {
   loadAssistants()
+  loadClasses()
   await loadCalendar()
   loadSession()
 })

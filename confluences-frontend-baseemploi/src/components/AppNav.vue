@@ -323,7 +323,7 @@ const mesuresLinks = [
 const participantsLinks = [
   { label: 'Liste des participant·e·s', routeName: 'Participants', icon: 'mdi-account',  external: false },
   { label: 'Expériences professionnelles', routeName: 'Stages', icon: 'mdi-briefcase-outline', external: false },
-  { label: 'Stages par stagiaire', routeName: 'Stagiaires', icon: 'mdi-account-hard-hat', external: false },
+  { label: 'Expériences par participant·e', routeName: 'Stagiaires', icon: 'mdi-account-hard-hat', external: false },
   { label: 'Tableau de marrainage', routeName: 'Marrainage-Tableau', icon: 'mdi-map-marker-account-outline', external: false },
   { label: 'Stages & bénévolat', routeName: 'Stages-Tableau', icon: 'mdi-briefcase-search-outline', external: false },
 ]
@@ -361,7 +361,7 @@ const configurationLinks = [
   { label: "Taux d'occupation", routeName: 'Type-Stages' },
   { label: "Types d'activités", routeName: 'Activites' },
   { label: 'Types ARE', routeName: 'TypeJobSearchAssistances' },
-  { label: 'Occurences ARE', routeName: 'TypeJobSearchAssistanceOccurences' }
+  { label: 'Occurrences ARE', routeName: 'TypeJobSearchAssistanceOccurences' }
 ]
 
 // Affiche les liens internes + le lien externe si l'utilisateur est connecté

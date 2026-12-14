@@ -268,7 +268,7 @@ namespace Api.Documents
                     .Text(title).FontSize(12).FontColor(AccentColor).Italic();
 
                 col.Item()
-                    .Text(string.IsNullOrWhiteSpace(content) ? "Non renseigné" : content)
+                    .Text(BilanRegles.Nettoyer(content) ?? "Non renseigné")
                     .FontSize(bodySize).LineHeight(1.25f).Justify();
 
                 col.Item().PaddingVertical(5)
@@ -307,7 +307,7 @@ namespace Api.Documents
                 if (!string.IsNullOrWhiteSpace(_individualAccompanyingText))
                 {
                     col.Item().PaddingTop(lines.Any() ? 4 : 0)
-                        .Text(_individualAccompanyingText)
+                        .Text(BilanRegles.Nettoyer(_individualAccompanyingText) ?? "")
                         .FontSize(bodySize).LineHeight(1.25f).Justify();
                 }
 

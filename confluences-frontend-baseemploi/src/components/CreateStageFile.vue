@@ -10,13 +10,13 @@
           size="x-small"
           class="mx-3"
         >
-          <v-icon>mdi-plus</v-icon>
+          <v-icon>mdi-plus</v-icon><span v-if="label" class="ml-1">{{ label }}</span>
         </v-btn>
       </template>
 
       <v-card rounded="lg">
         <v-card-title class="py-4">
-          <span class="text-h6 font-weight-bold">Ajouter un fichier</span>
+          <span class="text-h6 font-weight-bold">Ajouter un fichier{{ categorie !== 'Autre' ? ` — ${categorie.toLowerCase()}` : '' }}</span>
         </v-card-title>
 
         <v-divider />
@@ -60,7 +60,10 @@ const props = defineProps({
   stageId: {
     type: Number,
     required: true
-  }
+  },
+  // Contrat / Attestation / Rapport / Autre (Fichiers à joindre)
+  categorie: { type: String, default: 'Autre' },
+  label: { type: String, default: null },
 })
 
 /* --- State --- */
@@ -85,6 +88,7 @@ function submit() {
   const formData = new FormData()
   formData.append('stageId', props.stageId)
   formData.append('file', file.value)
+  formData.append('categorie', props.categorie)
 
   if (formCreateContact.value.validate()) {
     NProgress.start()
@@ -96,6 +100,7 @@ function submit() {
         stageFile.value.fileType = response.data.fileType
         stageFile.value.stageId = response.data.stageId
         stageFile.value.stageFileId = response.data.stageFileId
+        stageFile.value.categorie = response.data.categorie || props.categorie
 
         addNewData({ ...stageFile.value })
 

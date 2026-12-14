@@ -19,3 +19,4 @@ Liste marrainages*
 # Divers
 .DS_Store
 node_modules/
+confluences-core/.publish_tmp_*/

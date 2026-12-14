@@ -59,7 +59,7 @@ function deleteStagiaire() {
 
         <v-card-title class="py-4">
           <v-icon color="red" class="mr-2">mdi-alert-outline</v-icon>
-          <span class="text-h6 font-weight-bold">Supprimer un stagiaire</span>
+          <span class="text-h6 font-weight-bold">Supprimer un·e participant·e</span>
         </v-card-title>
 
         <v-divider />

@@ -19,14 +19,23 @@ export const ORIENTATIONS = [
   'Passage en A2',
   'Autre (précisez)',
   'Sans solution',
+  // Choisi sur la fiche de présence (« Non reconduit ») : dossier archivé après la session.
+  'Non reconduit·e',
 ]
 
 export const NIVEAUX = ['A1.1', 'A1.2', 'A2.1', 'A2.2', 'B1.1', 'B1.2']
 
 export const MANDANTS = ['CSIR', 'CSR']
 
+// « AS informé-e – Pas de place » : case datée sur la candidature, indépendante du statut (la
+// personne garde sa liste d'attente et son niveau). Sert de liste dans l'onglet Candidat·e·s.
+export const PAS_DE_PLACE = 'AS informé-e – Pas de place'
+export const PAS_DE_PLACE_COULEUR = '#8D6E63'
+
 export const STATUTS_CANDIDATURE = [
   'À évaluer',
+  // Posé automatiquement quand une évaluation complète (date + texte) est enregistrée.
+  'Évalué·e',
   'AS à contacter',
   'Attente du retour AS',
   'En attente A1 F&I',
@@ -38,9 +47,12 @@ export const STATUTS_CANDIDATURE = [
 ]
 
 // ─── Motif du contact avec l'AS ───
-// Demandé quand la candidature passe en « AS à contacter » ou « Attente du retour AS » (allers-
-// retours compris). Mêmes règles que l'API (MotifsContactAS.cs).
-export const STATUTS_AVEC_MOTIF = ['AS à contacter', 'Attente du retour AS']
+// Exigé uniquement au passage (ou au retour) en « AS à contacter ». « Attente du retour AS »
+// n'exige rien et conserve le motif saisi sous « AS à contacter ». Mêmes règles que l'API
+// (MotifsContactAS.cs).
+export const STATUTS_AVEC_MOTIF = ['AS à contacter']
+// Statuts du suivi avec l'AS : le dernier motif saisi reste affiché.
+export const STATUTS_SUIVI_AS = ['AS à contacter', 'Attente du retour AS']
 // Joignabilité : commentaire obligatoire dès la deuxième occurrence.
 export const MOTIFS_JOIGNABILITE = ['Numéro de téléphone manquant', 'Numéro de téléphone erroné', 'Ne répond pas']
 // Commentaire toujours obligatoire.
@@ -75,7 +87,7 @@ export const couleurMandant = (m) => ({ CSR: '#1565C0', CSIR: '#C2185B' }[m] || 
 export function groupeCandidature(mesure, statut) {
   if (mesure === 'Télécours') return 'telecours'
   if (mesure === 'F&I' || mesure === 'A1' || mesure === 'A2') {
-    return mesure === 'A2' || /A2/.test(statut || '') ? 'fi_a2' : 'fi_a1'
+    return mesure === 'A2' || /\bA2\b/.test(statut || '') ? 'fi_a2' : 'fi_a1'
   }
   return null
 }
@@ -88,10 +100,14 @@ export const mesureDuStatut = (statut) =>
 
 export const CIVILITES = ['Madame', 'Monsieur']
 
+// Télécours : équipement dont dispose la personne.
+export const EQUIPEMENTS_TELECOURS = ['Tablette', 'Ordinateur', 'Tablette et ordinateur', 'Aucun']
+
 // Couleur de chaque statut de candidature (liseré, pastille, récapitulatif). `ink` = couleur du
 // texte de la pastille quand la couleur de fond est trop claire pour être lue (jaune, vert clair).
 export const STATUT_CANDIDATURE_COULEURS = {
   'À évaluer': { color: '#EF6C00' },
+  'Évalué·e': { color: '#7E57C2' },
   'AS à contacter': { color: '#D32F2F' },
   'Attente du retour AS': { color: '#FBC02D', ink: '#8D6E00' },
   // Listes d'attente : vert clair / foncé pour F&I, turquoise clair / foncé pour le télécours.
@@ -113,15 +129,44 @@ export const asLabel = (a) => {
 }
 
 // Message d'erreur lisible d'une réponse API (BadRequest("...") arrive encodé en JSON).
+// Toujours une raison compréhensible : jamais un simple « Erreur lors de l'enregistrement ».
 export async function readApiError(res, fallback = "Erreur lors de l'enregistrement.") {
-  const text = await res.text()
+  const text = await res.text().catch(() => '')
+  let message = ''
   try {
     const json = JSON.parse(text)
-    return typeof json === 'string' ? json : (json.title || fallback)
+    if (typeof json === 'string') message = json
+    else if (json?.errors && typeof json.errors === 'object') {
+      // Données refusées avant même l'enregistrement (date ou nombre mal saisi…).
+      const champs = Object.keys(json.errors).map(k => k.replace(/^\$\.?/, '')).filter(Boolean)
+      message = champs.length
+        ? `valeur non valide pour : ${champs.join(', ')}. Vérifiez la saisie (date au format jj.mm.aaaa, nombres…).`
+        : (json.title || '')
+    } else message = json?.title || json?.message || ''
   } catch {
-    return text || fallback
+    // Page d'erreur HTML ou texte brut : seul un texte court est montré tel quel.
+    message = text && text.length < 300 && !/^\s*</.test(text) ? text : ''
   }
+  if (message) return message
+  if (res.status === 401) return 'session expirée : reconnectez-vous puis réessayez.'
+  if (res.status === 403) return "vous n'avez pas les droits pour cette modification."
+  if (res.status === 404) return 'élément introuvable (supprimé entre-temps ?) : rechargez la page.'
+  if (res.status === 413) return 'fichier ou contenu trop volumineux.'
+  if (res.status >= 500) return `erreur du serveur (${res.status}) : rien n'a été enregistré. Réessayez ; si cela continue, signalez-le avec l'heure.`
+  return `${fallback} (erreur ${res.status})`
 }
+
+// Longueurs maximales en base des champs texte d'une candidature (Candidature.cs) : vérifiées
+// à la saisie pour expliquer tout de suite pourquoi l'enregistrement serait refusé.
+export const LIMITES_CANDIDATURE = {
+  telephone: { max: 50, label: 'Téléphone' },
+  email: { max: 200, label: 'E-mail' },
+  nom: { max: 100, label: 'Nom' },
+  prenom: { max: 100, label: 'Prénom' },
+  origine: { max: 100, label: "Pays d'origine" },
+  transmissionAS: { max: 200, label: "Transmission à l'AS" },
+}
+export const tropLong = (valeur, max) => typeof valeur === 'string' && valeur.trim().length > max
 
 // ─── Groupes et sessions (même logique que Bilans & attestations / Accomp. & Ateliers) ───
 
@@ -214,5 +259,20 @@ export function categorieInscrit(p) {
 
 export const railCandidature = (statut) => statutCandidatureColor(statut)
 
+// Nom de famille en majuscules, comme dans le reste de la base.
+export const nomMaj = (nom) => (nom || '').toLocaleUpperCase('fr-CH')
+
 export const initiales = (prenom, nom) =>
   `${(prenom || '').trim()[0] || ''}${(nom || '').trim()[0] || ''}`.toUpperCase() || '?'
+
+// Responsable de formation (évaluations) : seule personne pour qui l'adresse du/de la candidat·e
+// est exigée, à l'enregistrement de l'évaluation. Identifiée par son e-mail de connexion
+// (VITE_RESPONSABLES_FORMATION, liste séparée par des virgules) ou, à défaut, par son prénom.
+const RESPONSABLES_FORMATION = (import.meta.env.VITE_RESPONSABLES_FORMATION || '')
+  .split(',').map(e => e.trim().toLowerCase()).filter(Boolean)
+export function estResponsableFormation(profile) {
+  if (!profile) return false
+  const email = (profile.email || profile.preferred_username || '').toLowerCase()
+  if (RESPONSABLES_FORMATION.length) return RESPONSABLES_FORMATION.includes(email)
+  return /^caroline\b/i.test(profile.given_name || profile.name || '')
+}

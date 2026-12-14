@@ -37,6 +37,55 @@ namespace Api.Controllers
             public string       PeriodEnd   { get; set; }
         }
 
+        public class RaisonDto
+        {
+            public string UserId        { get; set; } = string.Empty;
+            public int    Annee         { get; set; }
+            public int    SessionNumber { get; set; }
+            public string? Raison       { get; set; }
+        }
+
+        // ── PERSONNES SANS ACCOMPAGNEMENT : raison ───────────────────────────
+        // GET api/accompanying/raisons?annee=2026&session=4
+        [HttpGet("raisons")]
+        public async Task<IActionResult> GetRaisons([FromQuery] int annee, [FromQuery] int session)
+        {
+            var list = await _context.AccompagnementRaisons.AsNoTracking()
+                .Where(r => r.Annee == annee && r.SessionNumber == session)
+                .Select(r => new { r.UserId, r.Raison, r.UpdatedAt, r.UpdatedByName })
+                .ToListAsync();
+            return Ok(list);
+        }
+
+        // PUT api/accompanying/raisons — crée, modifie ou (raison vide) supprime.
+        [HttpPut("raisons")]
+        public async Task<IActionResult> PutRaison([FromBody] RaisonDto dto)
+        {
+            if (string.IsNullOrEmpty(dto.UserId)) return BadRequest("Participant·e manquant·e.");
+            var r = await _context.AccompagnementRaisons.FirstOrDefaultAsync(x =>
+                x.UserId == dto.UserId && x.Annee == dto.Annee && x.SessionNumber == dto.SessionNumber);
+            var texte = dto.Raison?.Trim();
+            if (string.IsNullOrEmpty(texte))
+            {
+                if (r != null) _context.AccompagnementRaisons.Remove(r);
+                await _context.SaveChangesAsync();
+                return NoContent();
+            }
+            if (r == null)
+            {
+                r = new AccompagnementRaison { UserId = dto.UserId, Annee = dto.Annee, SessionNumber = dto.SessionNumber };
+                _context.AccompagnementRaisons.Add(r);
+            }
+            var auteurId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var auteur = auteurId == null ? null : await _context.Users.AsNoTracking()
+                .Where(u => u.Id == auteurId).Select(u => u.Firstname + " " + u.LastName).FirstOrDefaultAsync();
+            r.Raison = texte;
+            r.UpdatedAt = DateTime.UtcNow;
+            r.UpdatedByName = auteur?.Trim();
+            await _context.SaveChangesAsync();
+            return Ok(new { r.UserId, r.Raison, r.UpdatedAt, r.UpdatedByName });
+        }
+
         // ── COLONNES ──────────────────────────────────────────────────────────
 
         [HttpGet("columns")]

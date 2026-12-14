@@ -6,7 +6,7 @@
           <v-text-field
             v-model="search"
             append-icon="mdi-magnify"
-            label="Rechercher un stagiaire..."
+            label="Rechercher un·e participant·e…"
             placeholder="Nom, Prénom, Trigramme, Affiliation..."
             outlined
             dense

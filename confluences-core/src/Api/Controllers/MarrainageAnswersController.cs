@@ -69,6 +69,7 @@ namespace Api.Controllers
                 marrainage.QuestionnaireSaisiPar = author != null ? $"{author.Firstname} {author.LastName}".Trim() : null;
                 marrainage.QuestionnaireSaisiLe = DateTime.UtcNow;
                 marrainage.UpdatedAt = DateTime.UtcNow;
+                marrainage.UpdatedByName = marrainage.QuestionnaireSaisiPar;
             }
 
             await _context.SaveChangesAsync();

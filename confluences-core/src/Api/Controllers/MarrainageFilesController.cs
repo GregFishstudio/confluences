@@ -79,7 +79,11 @@ namespace Api.Controllers
 
             _context.MarrainageFiles.Add(marrainageFile);
             var parent = await _context.Marrainages.FindAsync(marrainageId);
-            if (parent != null) parent.UpdatedAt = System.DateTime.UtcNow;
+            if (parent != null)
+            {
+                parent.UpdatedAt = System.DateTime.UtcNow;
+                parent.UpdatedByName = await SuiviModif.NomAsync(_context, User);
+            }
 
             await _context.SaveChangesAsync();
 

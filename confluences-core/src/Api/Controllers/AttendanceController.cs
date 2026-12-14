@@ -34,16 +34,8 @@ namespace Api.Controllers
             _db = db;
             _env = env;
             _logger = logger;
-
-            try
-            {
-                if (_db.Database.GetPendingMigrations().Any())
-                    _db.Database.Migrate(); 
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to apply pending migrations during controller initialization.");
-            }
+            // Les migrations de la base ne sont PAS appliquées par l'API : elles se font en
+            // exécutant confluences-core/migration.sql avant chaque mise en ligne.
         }
 
         // --------------------------------------------------

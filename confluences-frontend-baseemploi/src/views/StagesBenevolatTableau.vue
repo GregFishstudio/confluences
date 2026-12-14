@@ -306,7 +306,7 @@ function sexeDe(g) {
 function communeDe(adresse) {
   const a = (adresse || '').trim()
   if (!a) return ''
-  const apresNpa = a.match(/\d{4}\s+([^,\d][^,]*)/)
+  const apresNpa = a.match(/\b\d{4}\s+([^,\d][^,]*)/)
   if (apresNpa) return apresNpa[1].trim()
   if (a.includes(',')) return a.split(',').pop().trim().replace(/^\d{4}\s*/, '')
   return /\d/.test(a) ? '' : a

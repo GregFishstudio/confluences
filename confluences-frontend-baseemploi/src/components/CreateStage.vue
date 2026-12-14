@@ -20,7 +20,7 @@
       <v-card>
         <v-card-title class="py-4">
           <v-icon color="primary" class="mr-2">mdi-school-outline</v-icon>
-          <span class="text-h6 font-weight-bold">Ajouter un stage</span>
+          <span class="text-h6 font-weight-bold">Ajouter une expérience professionnelle</span>
         </v-card-title>
 
         <v-divider />
@@ -66,7 +66,7 @@
               class="mb-4"
               v-model="stage.createurId"
               :items="user?.users ?? []"
-              item-title="nom"
+              :item-title="nomComplet"
               item-value="id"
               label="Créateur·trice"
               :rules="requiredRule"
@@ -82,7 +82,7 @@
               :items="typeAnnonce?.typeAnnonces ?? []"
               item-title="libelle"
               item-value="typeAnnonceId"
-              label="Stage à annoncer"
+              label="Annonce à l'AS"
               variant="outlined"
               density="comfortable"
               hide-details="auto"
@@ -122,15 +122,22 @@
               class="mb-4"
               v-model="stage.stagiaireId"
               :items="user?.users ?? []"
-              item-title="nom"
+              :item-title="nomComplet"
               item-value="id"
-              label="Stagiaire"
+              label="Participant·e"
               :rules="requiredRule"
               variant="outlined"
               density="comfortable"
               hide-details="auto"
               :loading="loadingLists"
             />
+            <!-- AS de la personne, repris de sa fiche -->
+            <div v-if="stage.stagiaireId" class="text-caption mb-4 mt-n2">
+              <v-icon size="14" color="primary">mdi-card-account-phone-outline</v-icon>
+              AS :
+              <template v-if="asParticipant.email"><b>{{ asParticipant.nom || '' }}</b> {{ asParticipant.email }}</template>
+              <span v-else class="text-orange-darken-2">non renseigné·e sur la fiche participant·e</span>
+            </div>
 
             <!-- Début -->
             <v-text-field
@@ -174,18 +181,16 @@
               </v-card>
             </v-dialog>
 
-            <v-autocomplete
+            <v-select
               class="mb-4"
-              v-model="stage.sessionId"
-              :items="session?.sessions ?? []"
-              item-title="description"
-              item-value="sessionId"
-              label="Session"
+              v-model="stage.sessionsKeys"
+              :items="sessionsOptions()"
+              label="Session(s)"
+              multiple chips closable-chips
+              hint="Une expérience peut couvrir plusieurs sessions."
+              persistent-hint
               variant="outlined"
               density="comfortable"
-              hide-details="auto"
-              :loading="loadingLists"
-              clearable
             />
 
           </v-form>
@@ -196,7 +201,7 @@
         <v-card-actions class="d-flex justify-end">
           <v-btn variant="text" @click="dialog = false">Annuler</v-btn>
 
-          <v-btn color="primary" @click="submit">
+          <v-btn color="primary" :loading="saving" :disabled="saving" @click="submit">
             <v-icon left small>mdi-content-save-outline</v-icon>
             Sauvegarder
           </v-btn>
@@ -211,6 +216,10 @@
 import { ref, computed, watch } from 'vue'
 import store from '@/store/index.js'
 import NProgress from 'nprogress'
+import { useRouter } from 'vue-router'
+import { sessionsOptions } from '@/utils/experiences'
+import { useAssistantsSociaux, asParEmail, nomAS } from '@/utils/assistantsSociaux'
+const router = useRouter()
 
 // stagiaireId : stagiaire pré-sélectionné·e quand le bouton est placé sur une fiche participant·e.
 const props = defineProps({
@@ -245,7 +254,17 @@ const stage = ref({
   typeAnnonceId: null,
   typeMetierId: null,
   typeStageId: null,
-  sessionId: null
+  sessionId: null,
+  sessionsKeys: [],
+  defraiementRequis: false,
+})
+const saving = ref(false)
+const nomComplet = (u) => [u?.prenom, u?.nom].filter(Boolean).join(' ') || u?.userName || ''
+useAssistantsSociaux()
+const asParticipant = computed(() => {
+  const u = (user.value?.users || []).find(x => x.id === stage.value.stagiaireId)
+  const a = asParEmail(u?.assistantSocialEmail)
+  return { email: u?.assistantSocialEmail || null, nom: a ? nomAS(a) : null }
 })
 
 const entreprise = computed(() => store.state.entreprise)
@@ -305,24 +324,24 @@ function prefill() {
 }
 
 async function submit() {
-  stage.value.nom =
-    typeIntershipActivity.value?.typeIntershipActivities?.find(
-      i => i.typeIntershipActivityId === stage.value.typeIntershipActivityId
-    )?.nom || null
+  // Un seul envoi à la fois : un double clic créait deux fiches identiques (doublons signalés).
+  if (saving.value) return
+  // Intitulé : facultatif, laissé vide (le type d'activité et le métier servent d'intitulé).
+  stage.value.nom = stage.value.nom || null
 
   // Vuetify 3 : validate() renvoie une promesse ({ valid }), pas un booléen.
   const { valid } = await formCreateStage.value.validate()
   if (valid) {
+    saving.value = true
     NProgress.start()
-
     store
       .dispatch('stage/createStage', stage.value)
       .then(response => {
         formCreateStage.value.reset()
         dialog.value = false
-        window.location.href = `/stage/modifier/${response.stageId}`
+        router.push({ name: 'Stage-Modifier', params: { id: response.stageId } })
       })
-      .finally(() => NProgress.done())
+      .finally(() => { NProgress.done(); saving.value = false })
   }
 }
 </script>

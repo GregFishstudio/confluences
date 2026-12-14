@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Confluences.Persistence;
+using Api.Utility;
 using Microsoft.AspNetCore.Authorization;
 using System.Runtime.CompilerServices;
 using Confluences.Domain.Entities;
@@ -190,9 +191,11 @@ namespace Api.Controllers
             var rue = Clean(dto.Rue);
             var npa = Clean(dto.Npa);
             var localite = Clean(dto.Localite);
-            if (npa != null && !AdresseRules.NpaValide(npa))
+            // Seule une valeur modifiée est vérifiée : une ancienne saisie non conforme ne doit pas
+            // bloquer l'enregistrement du reste de la fiche (sauvegarde automatique).
+            if (npa != null && npa != applicationUser.Npa && !AdresseRules.NpaValide(npa))
                 return BadRequest("Le NPA doit comporter 4 chiffres (ex. 1004).");
-            if (localite != null && !AdresseRules.LocaliteValide(localite))
+            if (localite != null && localite != applicationUser.Localite && !AdresseRules.LocaliteValide(localite))
                 return BadRequest("La localité doit être un nom de lieu (ex. Lausanne), sans indication libre.");
             applicationUser.Rue = rue;
             applicationUser.Npa = npa;
@@ -244,7 +247,9 @@ namespace Api.Controllers
             applicationUser.BesoinsSouhaitsFormationCommentaire = dto.BesoinsSouhaitsFormationCommentaire;
             applicationUser.NiveauDebutContrat = dto.NiveauDebutContrat;
             applicationUser.NiveauFinContrat = dto.NiveauFinContrat;
-            applicationUser.ProfilUpdatedAt = DateTime.UtcNow;
+            applicationUser.NiveauInitial = string.IsNullOrWhiteSpace(dto.NiveauInitial) ? null : dto.NiveauInitial.Trim();
+            applicationUser.CvRemarques = dto.CvRemarques;
+            applicationUser.CvMisAJourLe = dto.CvMisAJourLe;
 
             var trackedAfter = new (string FieldName, string? NewValue)[]
             {
@@ -277,15 +282,58 @@ namespace Api.Controllers
                 }
             }
 
-            var currentUser = changedByUserId != null ? await _context.Users.FindAsync(changedByUserId) : null;
-            applicationUser.ProfilUpdatedByName = currentUser != null
-                ? $"{currentUser.Firstname} {currentUser.LastName}"
-                : null;
+            // « Mis à jour le … par … » : séparément pour « Identité & contact » et pour le reste
+            // de la fiche (suivi formatrices), d'après les champs réellement modifiés.
+            _context.ChangeTracker.DetectChanges();
+            var modifies = _context.Entry(applicationUser).Properties
+                .Where(p => p.IsModified && !ChampsTechniques.Contains(p.Metadata.Name))
+                .Select(p => p.Metadata.Name)
+                .ToList();
+            if (modifies.Count > 0)
+            {
+                var nom = await SuiviModif.NomAsync(_context, User);
+                if (modifies.Any(ChampsIdentite.Contains))
+                {
+                    applicationUser.IdentiteUpdatedAt = DateTime.UtcNow;
+                    applicationUser.IdentiteUpdatedByName = nom;
+                }
+                if (modifies.Any(n => !ChampsIdentite.Contains(n)))
+                {
+                    applicationUser.ProfilUpdatedAt = DateTime.UtcNow;
+                    applicationUser.ProfilUpdatedByName = nom;
+                }
+            }
 
             await _context.SaveChangesAsync();
 
-            return NoContent();
+            // Dates et auteur·e·s à jour, pour l'affichage « mis à jour le … par … » sans recharger.
+            return Ok(new
+            {
+                applicationUser.ProfilUpdatedAt, applicationUser.ProfilUpdatedByName,
+                applicationUser.IdentiteUpdatedAt, applicationUser.IdentiteUpdatedByName,
+            });
         }
+
+        // Champs du bloc « Identité & contact » de la fiche participant·e.
+        private static readonly HashSet<string> ChampsIdentite = new()
+        {
+            nameof(ApplicationUser.Firstname), nameof(ApplicationUser.LastName), nameof(ApplicationUser.Birthday),
+            nameof(ApplicationUser.GenderId), nameof(ApplicationUser.Nationality), nameof(ApplicationUser.Language),
+            nameof(ApplicationUser.AutresLangues), nameof(ApplicationUser.PhoneNumber), nameof(ApplicationUser.Email),
+            nameof(ApplicationUser.Rue), nameof(ApplicationUser.Npa), nameof(ApplicationUser.Localite),
+            nameof(ApplicationUser.Adresse), nameof(ApplicationUser.Region), nameof(ApplicationUser.EtatCivil),
+            nameof(ApplicationUser.NombreEnfants), nameof(ApplicationUser.BeneficiaireDe),
+            nameof(ApplicationUser.AssistantSocialEmail),
+        };
+
+        // Champs tenus par le système : ne comptent pas comme une modification de la fiche.
+        private static readonly HashSet<string> ChampsTechniques = new()
+        {
+            nameof(ApplicationUser.NormalizedEmail), nameof(ApplicationUser.ConcurrencyStamp),
+            nameof(ApplicationUser.SecurityStamp), nameof(ApplicationUser.AnneeObtentionPermis),
+            nameof(ApplicationUser.ProfilUpdatedAt), nameof(ApplicationUser.ProfilUpdatedByName),
+            nameof(ApplicationUser.IdentiteUpdatedAt), nameof(ApplicationUser.IdentiteUpdatedByName),
+        };
 
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
@@ -361,6 +409,9 @@ namespace Api.Controllers
         public string? BesoinsSouhaitsFormationCommentaire { get; set; }
         public string? NiveauDebutContrat { get; set; }
         public string? NiveauFinContrat { get; set; }
+        public string? NiveauInitial { get; set; }
+        public string? CvRemarques { get; set; }
+        public DateTime? CvMisAJourLe { get; set; }
     }
 
     // Règles de l'adresse structurée des participant·e·s.

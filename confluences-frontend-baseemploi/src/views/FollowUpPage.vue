@@ -35,7 +35,7 @@
           <v-text-field
             v-model="search"
             append-icon="mdi-magnify"
-            label="Rechercher un participant..."
+            label="Rechercher un·e participant·e…"
             variant="outlined" density="compact" clearable hide-details
             bg-color="white"
           />
@@ -61,7 +61,7 @@
       <v-card-text class="pa-2 d-md-none">
         <div v-if="!isLoading && finalFilteredUsers.length === 0" class="text-center pa-8 text-grey">
           <v-icon size="large" color="grey-lighten-1">mdi-account-search-outline</v-icon>
-          <div class="mt-2">Aucun participant trouvé.</div>
+          <div class="mt-2">Aucun·e participant·e trouvé·e.</div>
         </div>
         <v-card
           v-for="user in finalFilteredUsers" :key="'m'+user.id" :data-user-id="user.id"
@@ -294,7 +294,7 @@
               <tr v-if="!isLoading && finalFilteredUsers.length === 0">
                 <td colspan="10" class="text-center pa-8 text-grey">
                   <v-icon size="large" color="grey-lighten-1">mdi-account-search-outline</v-icon>
-                  <div class="mt-2">Aucun participant trouvé pour cette sélection.</div>
+                  <div class="mt-2">Aucun·e participant·e trouvé·e pour cette sélection.</div>
                 </td>
               </tr>
             </tbody>
@@ -706,7 +706,7 @@ const downloadPdf = async (type, user) => {
       link.download = `${type}-${user.nom}-${currentYear.value}-T${currentQuarter.value}.pdf`
       link.click()
     } else if (res.status === 404 && type === 'bilan') {
-      alert("Aucun bilan enregistré pour ce participant. Veuillez d'abord saisir un bilan.")
+      alert("Aucun bilan enregistré pour ce·tte participant·e. Veuillez d'abord saisir un bilan.")
     } else {
       alert('Erreur lors de la génération du PDF.')
     }

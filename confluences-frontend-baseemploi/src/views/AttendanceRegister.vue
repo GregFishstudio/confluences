@@ -51,7 +51,7 @@
       <v-row align="center" class="px-2">
         <v-col cols="12" md="5" class="pa-6">
           <v-text-field v-model="search" append-icon="mdi-magnify"
-            label="Rechercher un·e participant·e..." variant="outlined"
+            label="Rechercher un·e participant·e…" variant="outlined"
             density="compact" clearable hide-details bg-color="white" />
         </v-col>
         <v-col cols="12" md="7" class="d-flex flex-wrap justify-md-end align-center gap-2 pa-2">
@@ -89,10 +89,45 @@
           class="hint-key" :style="{ background: b.bg, color: b.color }">
           {{ b.kbdKey }} = {{ b.label }}
         </span>
-        <span class="hint-key" style="background:#eee;color:#333">Suppr = Présent</span>
+        <span class="hint-key" style="background:#eee;color:#333">Suppr = Présence</span>
       </div>-->
 
       <v-divider></v-divider>
+
+      <!-- Constitution des groupes de la session suivante (demande de décembre 2026) -->
+      <div v-if="suite" class="suite-bar pa-3 px-4 d-flex flex-wrap align-center ga-3">
+        <v-icon color="primary">mdi-account-arrow-right</v-icon>
+        <div class="flex-grow-1">
+          <div class="font-weight-bold">
+            Groupe de la {{ suite.label }} : pour chaque participant·e, choisissez « Reconduit-e »<template v-if="groupeA1">, « Reconduit-e en A2 »</template> ou « Non reconduit-e ».
+          </div>
+          <div class="text-caption">
+            Reconduit-e : ajouté·e tout de suite à la liste de présence du même groupe de la {{ suite.label }}.
+            <template v-if="groupeA1">Reconduit-e en A2 : ajouté·e à la liste de présence du groupe F&amp;I A2 de la {{ suite.label }}.</template>
+            Non reconduit-e : reste dans ce groupe jusqu'à la fin de la session, puis son dossier passe dans les archives.
+            La session en cours n'est pas modifiée.
+            <span v-if="!suite.dansCalendrier" class="text-warning font-weight-bold">
+              La {{ suite.label }} n'est pas encore dans le calendrier de formation : ajoutez-la pour afficher sa fiche de présence.
+            </span>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap ga-2">
+          <v-chip size="small" color="success" variant="tonal">{{ suiteCompteurs.reconduit }} reconduit·e·s</v-chip>
+          <v-chip v-if="groupeA1" size="small" color="indigo" variant="tonal">{{ suiteCompteurs.reconduit_a2 }} en A2</v-chip>
+          <v-chip size="small" color="error" variant="tonal">{{ suiteCompteurs.non_reconduit }} non reconduit·e·s</v-chip>
+          <v-chip size="small" :color="suiteCompteurs.a_decider ? 'warning' : 'grey'" variant="tonal">{{ suiteCompteurs.a_decider }} à décider</v-chip>
+        </div>
+      </div>
+      <v-alert v-if="suiteErreur" type="error" variant="tonal" density="compact" closable class="ma-2" @click:close="suiteErreur = ''">{{ suiteErreur }}</v-alert>
+      <!-- Candidat·e·s « Inscrit-e » ajouté·e·s automatiquement à cette fiche, ou impossibles à ajouter -->
+      <v-alert v-if="rattrapage?.ajoutes?.length" type="success" variant="tonal" density="compact" closable class="ma-2" @click:close="rattrapage.ajoutes = []">
+        Candidat·e·s « Inscrit-e » ajouté·e·s à la fiche de présence : {{ rattrapage.ajoutes.join(', ') }}.
+      </v-alert>
+      <v-alert v-if="rattrapage?.problemes?.length" type="warning" variant="tonal" density="compact" closable class="ma-2" @click:close="rattrapage.problemes = []">
+        <div class="font-weight-bold">Candidat·e·s « Inscrit-e » pour cette session pas encore sur la fiche de présence :</div>
+        <div v-for="p in rattrapage.problemes" :key="p.candidatureId">{{ p.nom }} — {{ p.message }}</div>
+        <div class="text-caption mt-1">Corrigez la candidature (onglet Inscriptions) : la personne sera ajoutée automatiquement.</div>
+      </v-alert>
 
       <!-- Légende -->
       <div class="d-flex flex-wrap gap-2 pa-3 legend-bar">
@@ -163,18 +198,30 @@
             <tbody>
               <tr v-if="filteredUsers.length === 0">
                 <td :colspan="3 + currentPeriodDays.length" class="text-center pa-8 text-grey">
-                  Aucun participant trouvé.
+                  Aucun·e participant·e trouvé·e.
                 </td>
               </tr>
 
               <tr v-for="user in filteredUsers" :key="user.id" class="table-row" :data-user-id="user.id"
-                v-memo="[presenceCache, ratesByPart, user.id, currentPartIndex, navSessionIndex, selectedCells.size, selectionMode, activeCell]">
+                v-memo="[presenceCache, ratesByPart, user.id, currentPartIndex, navSessionIndex, selectedCells.size, selectionMode, activeCell, suite?.cle, groupeA1, decisionSuite(user).valeur, decisionSuite(user).detail, suiteSaving[user.id]]">
                 <td class="sticky-col name-col">
                   <div class="user-info">
                     <div class="name participant-name-link" @click="openParticipantPage(user)">{{ user.nom }} {{ user.prenom }}</div>
                     <div class="trigramme">{{ user.userName || user.username }}</div>
                     <div class="text-caption font-weight-bold text-medium-emphasis">{{ getNiveauForSession(user) }}</div>
                     <div class="text-caption font-weight-bold text-primary">{{ getUserSessionInfo(user) }}</div>
+                    <div v-if="suite" class="suite-choix" @click.stop>
+                      <div class="text-caption text-medium-emphasis">{{ suite.court }} :</div>
+                      <v-btn-toggle
+                        :model-value="decisionSuite(user).valeur" density="compact" divided variant="outlined" rounded="lg"
+                        :disabled="!!suiteSaving[user.id]" @update:model-value="v => choisirSuite(user, v)"
+                      >
+                        <v-btn value="reconduit" size="x-small" :color="decisionSuite(user).valeur === 'reconduit' ? 'success' : undefined">Reconduit-e</v-btn>
+                        <v-btn v-if="groupeA1" value="reconduit_a2" size="x-small" :color="decisionSuite(user).valeur === 'reconduit_a2' ? 'indigo' : undefined">Reconduit-e en A2</v-btn>
+                        <v-btn value="non_reconduit" size="x-small" :color="decisionSuite(user).valeur === 'non_reconduit' ? 'error' : undefined">Non reconduit-e</v-btn>
+                      </v-btn-toggle>
+                      <div v-if="decisionSuite(user).detail" class="text-caption text-medium-emphasis">{{ decisionSuite(user).detail }}</div>
+                    </div>
                     <div class="text-caption text-primary clickable-date" @click="openStartDateModal(user)">
                       <v-icon size="x-small" color="primary">mdi-calendar-start</v-icon>
                       {{ user.dateDebutParticipation ? formatDateFr(user.dateDebutParticipation) : 'Définir début' }}
@@ -224,12 +271,12 @@
 
                 <td class="stats-col d-none d-md-table-cell">
                   <div class="stats-inner">
-                    <div class="stat-value present">{{ countStatus(user, 'p') }}P</div>
-                    <div class="stat-value absent">{{ countStatus(user, 'a') }}A</div>
-                    <div class="stat-value excused">{{ countStatus(user, 'e') }}E</div>
-                    <div class="stat-value retard">{{ countStatus(user, 'r') }}R</div>
+                    <div class="stat-value present" title="Présences">{{ countStatus(user, 'p') }}P</div>
+                    <div class="stat-value absent" title="Absences non justifiées">{{ countStatus(user, 'a') }}A</div>
+                    <div class="stat-value excused" title="Absences justifiées">{{ countStatus(user, 'e') }}E</div>
+                    <div class="stat-value retard" title="Présences partielles">{{ countStatus(user, 'r') }}p</div>
                     <div class="stat-value stage">{{ countStatus(user, 's') }}S</div>
-                    <div class="stat-value conge">{{ countStatus(user, 'c') }}C</div>
+                    <div class="stat-value conge" title="Congés autorisés">{{ countStatus(user, 'c') }}C</div>
                     <div v-if="activeGroupValue === 'telecours'" class="stat-value visite">{{ countStatus(user, 'v') }}Vi</div>
                     <div class="stat-value ferie">{{ countFeries(user) }}F</div>
                   </div>
@@ -284,7 +331,7 @@
   <template v-for="group in currentSessionOnlyOption" :key="group.sessionName">
     <div class="pdf-group-header">
       <v-icon size="x-small" color="primary" class="mr-1">mdi-calendar-check</v-icon>
-      <span class="font-weight-bold text-primary">{{ group.sessionName }} (Session Actuelle)</span>
+      <span class="font-weight-bold text-primary">{{ group.sessionName }} (session actuelle)</span>
       <span class="text-grey text-caption ml-2">{{ group.fullRange }}</span>
     </div>
     
@@ -388,7 +435,7 @@
           <!-- Bouton retour à Présent -->
           <button class="status-tile" style="background:#e8eaf6;color:#1A237E" @click="applyStatus('p')">
             <span class="status-tile-key">✓</span>
-            <span class="status-tile-label">Présent</span>
+            <span class="status-tile-label">Présence</span>
           </button>
         </div>
         <button class="cancel-btn mt-4" @click="statusPickerVisible = false">Annuler</button>
@@ -447,6 +494,7 @@ import { useStore } from 'vuex'
 import { useRouter, useRoute } from 'vue-router'
 import moment from 'moment/min/moment-with-locales'
 import API_BASE, { apiFetch } from '@/services/api'
+import { readApiError } from '@/utils/inscriptionOptions'
 import { sessionNumberAt, sessionIndexOf } from '@/utils/sessionNumber'
 
 moment.locale('fr')
@@ -534,12 +582,12 @@ function isTouchDevice() {
 
 // ─── Statuts — FIX 2 : retard affiché 'p', FIX 3 : 'c'=congé, 'v'=visite télécours ──
 const allStatusButtons = [
-  { key: 'a',  displayKey: 'A',  kbdKey: 'A', label: 'Absent',   bg: '#FFCDD2', color: '#B71C1C', groups: ['telecours','fi_a1','fi_a2'] },
-  { key: 'e',  displayKey: 'E',  kbdKey: 'E', label: 'Excusé',   bg: '#FFE0B2', color: '#E65100', groups: ['telecours','fi_a1','fi_a2'] },
-  { key: 'r',  displayKey: 'p',  kbdKey: 'P', label: 'Retard',   bg: '#B3E5FC', color: '#01579B', groups: ['telecours','fi_a1','fi_a2'] },
+  { key: 'a',  displayKey: 'A',  kbdKey: 'A', label: 'Absence non justifiée', bg: '#FFCDD2', color: '#B71C1C', groups: ['telecours','fi_a1','fi_a2'] },
+  { key: 'e',  displayKey: 'E',  kbdKey: 'E', label: 'Absence justifiée', bg: '#FFE0B2', color: '#E65100', groups: ['telecours','fi_a1','fi_a2'] },
+  { key: 'r',  displayKey: 'p',  kbdKey: 'P', label: 'Présence partielle', bg: '#B3E5FC', color: '#01579B', groups: ['telecours','fi_a1','fi_a2'] },
   { key: 's',  displayKey: 'S',  kbdKey: 'S', label: 'Stage',    bg: '#C8E6C9', color: '#1B5E20', groups: ['telecours','fi_a1','fi_a2'] },
-  { key: 'c',  displayKey: 'C',  kbdKey: 'C', label: 'En congé', bg: '#1B5E20', color: '#fff',    groups: ['telecours','fi_a1','fi_a2'] },
-  { key: 'v',  displayKey: 'Vi', kbdKey: 'V', label: 'Visite',   bg: '#CE93D8', color: '#4A148C', groups: ['telecours'] },
+  { key: 'c',  displayKey: 'C',  kbdKey: 'C', label: 'Congé autorisé', bg: '#1B5E20', color: '#fff',    groups: ['telecours','fi_a1','fi_a2'] },
+  { key: 'v',  displayKey: 'Vi', kbdKey: 'V', label: 'Visite à domicile', bg: '#CE93D8', color: '#4A148C', groups: ['telecours'] },
 ]
 
 const activeGroupValue = computed(() => groups[activeTabIndex.value].value)
@@ -550,15 +598,15 @@ const currentStatusButtons = computed(() =>
 
 // Légende
 const baseLegend = [
-  { key: 'p', label: 'Présent',                              bg: '#1A237E', color: '#fff'    },
-  { key: 'a', label: 'A - Absent',                           bg: '#FFCDD2', color: '#B71C1C' },
-  { key: 'e', label: 'E - Excusé',                           bg: '#FFE0B2', color: '#E65100' },
-  { key: 'r', label: 'p - Retard >15min ou départ anticipé', bg: '#B3E5FC', color: '#01579B' },
+  { key: 'p', label: 'Présence',                             bg: '#1A237E', color: '#fff'    },
+  { key: 'a', label: 'A - Absence non justifiée',            bg: '#FFCDD2', color: '#B71C1C' },
+  { key: 'e', label: 'E - Absence justifiée',                bg: '#FFE0B2', color: '#E65100' },
+  { key: 'r', label: 'p - Présence partielle (retard > 15 min ou départ anticipé)', bg: '#B3E5FC', color: '#01579B' },
   { key: 's', label: 'S - Stage',                            bg: '#C8E6C9', color: '#1B5E20' },
-  { key: 'c', label: 'C - En congé',                         bg: '#1B5E20', color: '#fff'    },
+  { key: 'c', label: 'C - Congé autorisé',                   bg: '#1B5E20', color: '#fff'    },
   { key: 'f', label: 'F - Férié',                            bg: '#FFF9C4', color: '#827717' },
 ]
-const telecourseExtra = { key: 'v', label: 'Vi - Visite', bg: '#CE93D8', color: '#4A148C' }
+const telecourseExtra = { key: 'v', label: 'Vi - Visite à domicile', bg: '#CE93D8', color: '#4A148C' }
 
 const currentStatusLegend = computed(() =>
   activeGroupValue.value === 'telecours' ? [...baseLegend, telecourseExtra] : baseLegend
@@ -642,6 +690,35 @@ const currentQuarter = computed(() => sessionNumberAt(activeGroupSessions.value,
 // s'exécute après onTabChange, qui lit donc encore la session de l'ancien groupe.
 let shownSession = { year: null, number: null }
 watch([currentYear, currentQuarter], ([year, number]) => { shownSession = { year, number } })
+
+// ─── Rattrapage : candidat·e·s « Inscrit-e » absent·e·s de la fiche de présence ──────────────
+// Pour une session en cours ou à venir, les candidatures « Inscrit-e » qui la visent et ne sont
+// pas encore sur la fiche y sont ajoutées (une fois par session et par ouverture de la page).
+const rattrapage = ref(null)
+const rattrapagesFaits = new Set()
+async function rattraperInscrits() {
+  const sess = currentSession.value
+  if (!sess?.startDate) return
+  if (sess.endDate && moment(sess.endDate).isBefore(moment(), 'day')) return
+  const year = currentYear.value, number = currentQuarter.value
+  const cle = `${year}-${number}`
+  if (!number || rattrapagesFaits.has(cle)) return
+  rattrapagesFaits.add(cle)
+  try {
+    const res = await apiFetch(`${API_BASE}/api/Inscriptions/rattrapage`, { method: 'POST', body: JSON.stringify({ year, number }) })
+    if (!res?.ok) { rattrapagesFaits.delete(cle); return }
+    const r = await res.json()
+    if (r.ajoutes?.length) {
+      try { await store.dispatch('user/fetchUsers', true) } catch (e) { console.error(e) }
+      await loadAllSessionLinks()
+    }
+    rattrapage.value = r
+  } catch (e) {
+    rattrapagesFaits.delete(cle)
+    console.error(e)
+  }
+}
+watch([currentYear, currentQuarter, () => currentSession.value?.startDate], () => { rattrapage.value = null; rattraperInscrits() })
 
 const canGoPrev = computed(() => navSessionIndex.value > 0 || currentPartIndex.value > 0)
 const canGoNext = computed(() =>
@@ -857,6 +934,86 @@ function getNiveauForSession(user) {
   return name || user.niveau || user.Niveau || ''
 }
 
+// ─── Session suivante : reconduit / non reconduit ─────────────────────────────
+// Proposé sur la dernière session commencée du groupe (celle en cours, ou la dernière terminée
+// tant que la suivante n'a pas commencé). Le choix inscrit (ou désinscrit) la personne dans la
+// session suivante ; la session affichée et sa fiche de présence ne changent pas.
+const suiteSaving = ref({})
+const suiteErreur = ref('')
+const suite = computed(() => {
+  const sessions = activeGroupSessions.value
+  const cur = currentSession.value
+  if (!cur?.startDate || moment(cur.startDate).isAfter(moment(), 'day')) return null
+  const next = sessions[navSessionIndex.value + 1]
+  if (next?.startDate && !moment(next.startDate).isAfter(moment(), 'day')) return null
+  let year, number
+  if (next?.startDate) {
+    year = moment(next.startDate).year()
+    number = sessionNumberAt(sessions, navSessionIndex.value + 1)
+  } else {
+    year = currentQuarter.value >= 4 ? currentYear.value + 1 : currentYear.value
+    number = currentQuarter.value >= 4 ? 1 : currentQuarter.value + 1
+  }
+  return { year, number, cle: `${year}-${number}`, label: `session ${number} ${year}`, court: `S${number} ${year}`, dansCalendrier: !!next }
+})
+
+function lienSession(user, year, number) {
+  return allSessionLinks.value.find(l => {
+    const s = l.session || l.Session
+    if (String(l.studentId || l.StudentId).toLowerCase() !== String(user.id).toLowerCase() || !s) return false
+    return new Date(s.dateStart || s.DateStart).getFullYear() === Number(year) && Number(s.sessionNumberId || s.SessionNumberId) === Number(number)
+  })
+}
+const estRenouvellement = (o) => !!o && (o.toLowerCase().startsWith('renouv') || o === 'Passage en A2')
+
+// Groupe F&I A1 affiché : propose aussi « Reconduit-e en A2 ».
+const groupeA1 = computed(() => groups[activeTabIndex.value]?.value === 'fi_a1')
+
+function decisionSuite(user) {
+  if (!suite.value) return { valeur: null, detail: '' }
+  const prochain = lienSession(user, suite.value.year, suite.value.number)
+  if (prochain) {
+    const s = prochain.session || prochain.Session
+    const classe = (s?.schoolClassRoom || s?.SchoolClassRoom)?.schoolClassRoomName || ''
+    const versA2 = groupeA1.value && /a2/i.test(classe)
+    return { valeur: versA2 ? 'reconduit_a2' : 'reconduit', detail: classe ? `→ ${classe}` : '' }
+  }
+  const orientation = (findSessionLink(user) || {}).orientationPreconisee
+  if (orientation && !estRenouvellement(orientation)) {
+    return { valeur: 'non_reconduit', detail: orientation === 'Non reconduit·e' ? '' : orientation }
+  }
+  return { valeur: null, detail: '' }
+}
+
+const suiteCompteurs = computed(() => {
+  const c = { reconduit: 0, reconduit_a2: 0, non_reconduit: 0, a_decider: 0 }
+  for (const u of filteredUsers.value) c[decisionSuite(u).valeur || 'a_decider']++
+  return c
+})
+
+async function choisirSuite(user, valeur) {
+  const lien = findSessionLink(user)
+  if (!lien || !suite.value) return
+  suiteSaving.value = { ...suiteSaving.value, [user.id]: true }
+  suiteErreur.value = ''
+  try {
+    const res = await apiFetch(`${API_BASE}/api/Inscriptions/reconduction`, {
+      method: 'POST',
+      body: JSON.stringify({
+        sessionId: lien.sessionId || lien.SessionId, studentId: user.id,
+        decision: valeur || '', year: suite.value.year, number: suite.value.number,
+      }),
+    })
+    if (!res) { suiteErreur.value = 'Session expirée : reconnectez-vous puis réessayez.'; return }
+    if (!res.ok) { suiteErreur.value = `${user.nom} ${user.prenom} : choix non enregistré — ${await readApiError(res)}`; return }
+    await loadAllSessionLinks()
+  } catch (e) {
+    suiteErreur.value = `${user.nom} ${user.prenom} : choix non enregistré — connexion au serveur impossible.`
+  } finally {
+    suiteSaving.value = { ...suiteSaving.value, [user.id]: false }
+  }
+}
+
 function matchesGroup(user, groupValue) {
   const uid   = user.id || user.Id
   const links = allSessionLinks.value.filter(l =>
@@ -890,7 +1047,7 @@ const filteredUsers = computed(() => {
 })
 
 const isUserTelecours = computed(() => {
-  const n = (selectedUser.value?.niveau || selectedUser.value?.Niveau || '').toLowerCase()
+  const n = (selectedUser.value ? getNiveauForSession(selectedUser.value) : '').toLowerCase()
   return n.includes('tele') || n.includes('télé')
 })
 
@@ -1340,7 +1497,7 @@ function computeSessionPartsForPdf(sessStart, sessEnd, sessType) {
 const pdfOptions = computed(() => {
   if (!selectedUser.value) return []
   const isTele      = isUserTelecours.value
-  const userNiveau  = (selectedUser.value?.niveau || selectedUser.value?.Niveau || '').toLowerCase()
+  const userNiveau  = getNiveauForSession(selectedUser.value).toLowerCase()
   const isA2        = !isTele && userNiveau.includes('a2')
   const isA1        = !isTele && userNiveau.includes('a1')
   const targets     = isTele ? [10, 20, 32] : [20, 40, 60]
@@ -1367,6 +1524,9 @@ const pdfOptions = computed(() => {
           label:        `Partie ${i + 1}`,
           cumulRange:   isFuture
             ? `Commence le ${p.start.locale('fr').format('DD MMM YYYY')}`
+            // Dernière partie : relevé final, sur toute la session.
+            : i === parts.length - 1
+            ? `Relevé final, toute la session : ${sessStart.locale('fr').format('DD MMM')} → ${p.end.locale('fr').format('DD MMM YYYY')}`
             : `${p.start.locale('fr').format('DD MMM')} → ${p.end.locale('fr').format('DD MMM YYYY')} + suivi cumulatif depuis le ${sessStart.locale('fr').format('DD MMM')}`,
           // Périodes 1..i pour le relevé et le suivi cumulatif du PDF.
           parts:        parts.slice(0, i + 1)
@@ -1424,7 +1584,7 @@ async function downloadAttestation() {
       const blob = await res.blob()
       const link = document.createElement('a')
       link.href  = window.URL.createObjectURL(blob)
-      link.download = `Presence-${selectedUser.value.nom?.trim()}-${opt.sessionName}-P${opt.sessionMonth}.pdf`
+      link.download = `Releve-presence-${selectedUser.value.nom?.trim()}-${opt.sessionName}-P${opt.sessionMonth}.pdf`
       link.click()
     } else alert('Erreur serveur')
   } catch (e) { console.error(e) }
@@ -1443,7 +1603,7 @@ async function downloadAllAttestations() {
   for (const user of users) {
     console.log(`[DownloadAll] ▶ Traitement: ${user.nom} ${user.prenom} (id=${user.id})`)
     try {
-      const niveauLower = (user.niveau || user.Niveau || '').toLowerCase()
+      const niveauLower = getNiveauForSession(user).toLowerCase()
       const isTele  = niveauLower.includes('tele') || niveauLower.includes('télé')
       console.log(`[DownloadAll]   niveau="${user.niveau}" niveauLower="${niveauLower}" isTele=${isTele}`)
 
@@ -1502,7 +1662,7 @@ async function downloadAllAttestations() {
         const blobUrl = window.URL.createObjectURL(blob)
         const link    = document.createElement('a')
         link.href     = blobUrl
-        link.download = `Presence-${user.nom?.trim()}-${opt.sessionName}-P${opt.sessionMonth}.pdf`
+        link.download = `Releve-presence-${user.nom?.trim()}-${opt.sessionName}-P${opt.sessionMonth}.pdf`
         document.body.appendChild(link)
         link.click()
         document.body.removeChild(link)
@@ -1694,6 +1854,9 @@ async function fetchAttendancesForPeriod() {
 .rate-inner { display: flex; flex-direction: column; align-items: center; }
 .merged-cell { font-size: 0.7rem !important; font-weight: 700 !important; letter-spacing: 0.03em; }
 .today-header { background: #FFF9C4 !important; }
+.suite-bar { background: #F1F6FC; border-bottom: 1px solid #BBDEFB; }
+.suite-choix { margin-top: 4px; }
+.suite-choix .v-btn { text-transform: none; letter-spacing: 0; }
 .today-cell   { box-shadow: inset 0 0 0 2px #FF6F00; }
 
 /* Mobile status picker */

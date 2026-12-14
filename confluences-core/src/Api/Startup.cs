@@ -63,7 +63,9 @@ namespace Api
             // ----------------------------------------------------
             // CONTROLLERS / JSON
             // ----------------------------------------------------
-            services.AddControllers()
+            // DbErrorFilter : un enregistrement refusé par la base renvoie sa raison en clair
+            // (champ trop long, doublon…) au lieu d'une erreur 500 muette.
+            services.AddControllers(opt => opt.Filters.Add<DbErrorFilter>())
                 .AddNewtonsoftJson(opt =>
                 {
                     opt.SerializerSettings.ReferenceLoopHandling =

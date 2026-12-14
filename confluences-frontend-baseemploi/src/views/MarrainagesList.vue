@@ -61,7 +61,7 @@
           <v-col cols="6" md="2">
             <v-select
               v-model="filterStatut"
-              :items="[{ title: 'Tous', value: 'all' }, { title: 'Prendre des nouvelles', value: 'nouvelles' }, ...MARRAINAGE_STATUTS, { title: 'Sans statut', value: 'none' }]"
+              :items="[{ title: 'Tous', value: 'all' }, { title: 'À annoncer à l’AS', value: 'a_annoncer' }, { title: 'Prendre des nouvelles', value: 'nouvelles' }, ...MARRAINAGE_STATUTS, { title: 'Sans statut', value: 'none' }]"
               label="Statut"
               variant="outlined" density="compact" hide-details
               @update:model-value="page = 1"
@@ -127,6 +127,12 @@
         </template>
         <template #item.statut="{ item }">
           <div class="d-flex flex-column align-start ga-1">
+            <v-chip v-if="item.relanceEchue" size="small" label color="purple" variant="flat" prepend-icon="mdi-phone-alert-outline" :title="`Relance prévue le ${formatDate(item.dateRelance)}`">
+              À relancer aujourd'hui
+            </v-chip>
+            <v-chip v-else-if="item.statuts.includes('a_relancer') && item.dateRelance" size="x-small" label variant="outlined" color="purple">
+              relance le {{ formatDate(item.dateRelance) }}
+            </v-chip>
             <v-chip v-if="item.nouvelles" size="small" label color="red" variant="flat" prepend-icon="mdi-bell-ring-outline" :title="`Dernière action : ${formatDate(item.derniereActivite)}`">
               Prendre des nouvelles
             </v-chip>
@@ -140,6 +146,18 @@
             </v-chip>
             <span v-if="!item.statuts.length && !item.nouvelles" class="text-grey text-caption">—</span>
           </div>
+        </template>
+        <template #item.annonce="{ item }">
+          <div v-if="annoncesDe(item).length" class="d-flex flex-column align-start ga-1">
+            <v-chip
+              v-for="a in annoncesDe(item)" :key="a.participantId" size="x-small" label
+              :color="annonceInfo(a.statutAnnonceAS)?.color || 'grey'" :variant="a.statutAnnonceAS === 'a_annoncer' ? 'flat' : 'tonal'"
+              :title="a.dateAnnonceAS ? `Annoncé le ${formatDate(a.dateAnnonceAS)}` : undefined"
+            >
+              {{ annonceInfo(a.statutAnnonceAS)?.title || 'Non renseigné' }}<span v-if="annoncesDe(item).length > 1">&nbsp;· {{ a.participant?.firstname }}</span>
+            </v-chip>
+          </div>
+          <span v-else class="text-grey text-caption">—</span>
         </template>
         <template #item.date="{ item }">
           {{ formatMoisAnnee(item.date) || '—' }}
@@ -163,7 +181,7 @@ import MarrainageDuplicatesDialog from '@/components/MarrainageDuplicatesDialog.
 import MarrainageFileBulkImport from '@/components/MarrainageFileBulkImport.vue'
 import {
   MARRAINAGE_STATUTS, statutInfo, effectiveStatut, statutsAffiches, dateDebutMarrainage, dateFinMarrainage,
-  prendreDesNouvelles, derniereActivite,
+  prendreDesNouvelles, derniereActivite, annonceInfo, relationsAAnnoncer, relanceEchue,
 } from '@/utils/marrainageStatut'
 import { useRegions, regionMarrainage } from '@/utils/regions'
 import { matchesSearch } from '@/utils/search'
@@ -197,6 +215,7 @@ const headers = [
   { title: 'Région · commune', key: 'commune', sortable: true, sort: (a, b) => (a || '').localeCompare(b || '', 'fr') },
   { title: 'Participant·e·s associé·e·s', key: 'participant', sortable: false },
   { title: 'Statut', key: 'statut', sortable: true, sort: (a, b) => statutRank(a) - statutRank(b) },
+  { title: 'Annonce à l’AS', key: 'annonce', sortable: false },
   { title: 'Début du marrainage', key: 'date', sortable: true },
   { title: 'Fin du marrainage', key: 'dateFin', sortable: true },
 ]
@@ -217,6 +236,8 @@ const marrainages = computed(() =>
     dateFin: dateFinMarrainage(m),
     region: regionMarrainage(m),
     nouvelles: prendreDesNouvelles(m),
+    aAnnoncer: relationsAAnnoncer(m).length > 0,
+    relanceEchue: relanceEchue(m),
     derniereActivite: derniereActivite(m),
   }))
 )
@@ -232,6 +253,7 @@ const filtered = computed(() => {
   if (filterRegion.value) list = list.filter(m => (m.region || 'Autres') === filterRegion.value)
   if (filterStatut.value === 'all') return list
   if (filterStatut.value === 'nouvelles') return list.filter(m => m.nouvelles)
+  if (filterStatut.value === 'a_annoncer') return list.filter(m => m.aAnnoncer)
   if (filterStatut.value === 'none') return list.filter(m => !m.statuts.length)
   return list.filter(m => m.statuts.includes(filterStatut.value))
 })
@@ -239,7 +261,9 @@ const filtered = computed(() => {
 // Les marraines/parrains en attente de binôme et les nouveaux contacts ressortent en couleur ;
 // "Prendre des nouvelles" en rouge.
 const rowProps = ({ item }) => (
-  item.nouvelles ? { class: 'row-nouvelles' }
+  item.relanceEchue ? { class: 'row-relance' }
+    : item.aAnnoncer ? { class: 'row-a-annoncer' }
+    : item.nouvelles ? { class: 'row-nouvelles' }
     : item.statut === 'en_attente' ? { class: 'row-en-attente' }
     : item.statut === 'nouveau' ? { class: 'row-nouveau' }
     : {}
@@ -247,7 +271,8 @@ const rowProps = ({ item }) => (
 
 // Ordre par défaut "à traiter en premier" : prendre des nouvelles, puis nouveaux contacts et
 // binômes à former, puis le reste par nom.
-const priorite = (m) => m.nouvelles ? 0 : m.statut === 'nouveau' ? 1 : m.statut === 'en_attente' ? 2 : 3
+// Relance dont la date est arrivée, puis relations « À annoncer » à l'AS en tête de liste.
+const priorite = (m) => m.relanceEchue ? -2 : m.aAnnoncer ? -1 : m.nouvelles ? 0 : m.statut === 'nouveau' ? 1 : m.statut === 'en_attente' ? 2 : 3
 const byNom = (a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr')
 const sorted = computed(() => {
   const list = [...filtered.value]
@@ -270,6 +295,8 @@ const goToParticipant = (id) => {
 }
 
 const formatDate = (d) => d ? moment(d).format('DD.MM.YYYY') : '—'
+// Relations en cours (ou la plus récente) avec leur étape d'annonce à l'AS.
+const annoncesDe = (item) => (item.participantLinks || []).filter(l => l.actif)
 // Début / fin de marrainage : au mois près.
 const formatMoisAnnee = (d) => d ? moment(d).format('MM.YYYY') : ''
 
@@ -317,6 +344,10 @@ onMounted(load)
 .participant-link { color: #1976D2; text-decoration: underline; }
 .detail-link { color: inherit; text-decoration: none; }
 .detail-link:hover { text-decoration: underline; }
+.marrainages-table :deep(tbody tr.row-a-annoncer) { background: #FFEBEE; }
+.marrainages-table :deep(tbody tr.row-a-annoncer td:first-child) { box-shadow: inset 4px 0 0 #E53935; }
+.marrainages-table :deep(tbody tr.row-relance) { background: #F3E5F5; }
+.marrainages-table :deep(tbody tr.row-relance td:first-child) { box-shadow: inset 4px 0 0 #8E24AA; }
 .marrainages-table :deep(tbody tr.row-en-attente) { background: #FFF3E0; }
 .marrainages-table :deep(tbody tr.row-nouveau) { background: #E3F2FD; }
 .marrainages-table :deep(tbody tr.row-nouveau td:first-child) { box-shadow: inset 4px 0 0 #1E88E5; }

@@ -4869,3 +4869,284 @@ BEGIN
 END $EF$;
 COMMIT;
 
+
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Stages" ALTER COLUMN "Nom" TYPE character varying(60);
+    ALTER TABLE "Stages" ALTER COLUMN "Nom" DROP NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Stages" ADD "AttestationRecue" boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Stages" ADD "DefraiementPrecisions" character varying(300) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Stages" ADD "DefraiementRequis" boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Stages" ADD "RapportRecu" boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Stages" ADD "SessionsKeys" text[] NOT NULL DEFAULT ('{}');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+
+    UPDATE "Stages" st
+    SET "SessionsKeys" = ARRAY[EXTRACT(YEAR FROM se."DateStart")::int::text || '-' || se."SessionNumberId"::text]
+    FROM "Sessions" se
+    WHERE st."SessionId" = se."SessionId";
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "StageFiles" ADD "Categorie" character varying(40) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Marrainages" ADD "DateRelance" timestamp without time zone NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "MarrainageParticipants" ADD "ConventionFilleulSignee" boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "MarrainageParticipants" ADD "DateAnnonceAS" timestamp without time zone NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "MarrainageParticipants" ADD "RuptureInitiative" character varying(20) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "MarrainageParticipants" ADD "StatutAnnonceAS" character varying(20) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Candidatures" ADD "ContratRemis" boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Candidatures" ADD "ContratSigne" boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "Candidatures" ADD "EquipementInformatique" character varying(40) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "AspNetUsers" ADD "CvMisAJourLe" timestamp without time zone NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "AspNetUsers" ADD "CvRemarques" text NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    ALTER TABLE "AspNetUsers" ADD "NiveauInitial" character varying(20) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    CREATE TABLE "AccompagnementRaisons" (
+        "AccompagnementRaisonId" integer GENERATED BY DEFAULT AS IDENTITY,
+        "UserId" text NOT NULL,
+        "Annee" integer NOT NULL,
+        "SessionNumber" integer NOT NULL,
+        "Raison" text NOT NULL,
+        "UpdatedAt" timestamp without time zone NOT NULL,
+        "UpdatedByName" character varying(200) NULL,
+        CONSTRAINT "PK_AccompagnementRaisons" PRIMARY KEY ("AccompagnementRaisonId"),
+        CONSTRAINT "FK_AccompagnementRaisons_AspNetUsers_UserId" FOREIGN KEY ("UserId") REFERENCES "AspNetUsers" ("Id") ON DELETE CASCADE
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    CREATE INDEX "IX_AccompagnementRaisons_UserId" ON "AccompagnementRaisons" ("UserId");
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261202141726_DemandesNovembre2026') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261202141726_DemandesNovembre2026', '6.0.9');
+    END IF;
+END $EF$;
+COMMIT;
+
+-- Migration 20261209 : « Mis à jour le … par … » sur les fiches expérience, entreprise,
+-- marrainage, candidature et sur le bloc « Identité & contact » de la fiche participant·e.
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    ALTER TABLE "Stages" ADD "UpdatedAt" timestamp without time zone NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    ALTER TABLE "Stages" ADD "UpdatedByName" character varying(200) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    ALTER TABLE "Marrainages" ADD "UpdatedByName" character varying(200) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    ALTER TABLE "Entreprises" ADD "UpdatedAt" timestamp without time zone NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    ALTER TABLE "Entreprises" ADD "UpdatedByName" character varying(200) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    ALTER TABLE "Candidatures" ADD "UpdatedByName" character varying(200) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    ALTER TABLE "AspNetUsers" ADD "IdentiteUpdatedAt" timestamp without time zone NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    ALTER TABLE "AspNetUsers" ADD "IdentiteUpdatedByName" character varying(200) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261209134009_SuiviMisesAJour') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261209134009_SuiviMisesAJour', '6.0.9');
+    END IF;
+END $EF$;
+COMMIT;
+
+-- Migration 20261214 : candidatures « AS informé-e – Pas de place » (date et auteur·e) et
+-- remarques administratives.
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214204348_CandidaturesPasDePlace') THEN
+    ALTER TABLE "Candidatures" ADD "AsInformePasDePlaceLe" timestamp without time zone NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214204348_CandidaturesPasDePlace') THEN
+    ALTER TABLE "Candidatures" ADD "AsInformePasDePlacePar" character varying(200) NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214204348_CandidaturesPasDePlace') THEN
+    ALTER TABLE "Candidatures" ADD "RemarquesAdministratives" text NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261214204348_CandidaturesPasDePlace') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261214204348_CandidaturesPasDePlace', '6.0.9');
+    END IF;
+END $EF$;
+COMMIT;
+

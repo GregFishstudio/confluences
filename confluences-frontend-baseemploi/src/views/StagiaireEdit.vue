@@ -2,7 +2,7 @@
   <v-container>
     <v-row>
       <v-col>
-        <h1>Stagiaire</h1>
+        <h1>Participant·e</h1>
       </v-col>
     </v-row>
     
@@ -14,7 +14,7 @@
               <v-text-field
                 v-model="stagiaireRef.nom"
                 :rules="lastnameRules"
-                label="Nom du stagiaire"
+                label="Nom du/de la participant·e"
                 required
                 outlined
                 dense
@@ -24,7 +24,7 @@
               <v-text-field
                 v-model="stagiaireRef.prenom"
                 :rules="firstnameRules"
-                label="Prénom du stagiaire"
+                label="Prénom du/de la participant·e"
                 required
                 outlined
                 dense
